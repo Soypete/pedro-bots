@@ -24,8 +24,10 @@ def get_secret(name: str) -> str | None:
 def get_llm(model: str | None = None, max_tokens: int = 2048) -> ChatOpenAI:
     return ChatOpenAI(
         base_url=os.environ["LLAMA_CPP_BASE_URL"],
-        model=model or os.environ.get("LLAMA_CPP_MODEL", "qwen4-35b-a3b"),
+        model=model or os.environ.get("LLAMA_CPP_MODEL", "qwen3.8-27b"),
         max_completion_tokens=max_tokens,
         api_key="not-needed",
         temperature=0.2,
+        # Thinking tokens count against max_tokens and can leave an empty reply.
+        extra_body={"chat_template_kwargs": {"enable_thinking": False}},
     )
