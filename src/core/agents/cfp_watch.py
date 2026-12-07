@@ -20,7 +20,7 @@ def run_cfp_watch(dry_run: bool = False) -> None:
     )
 
     base_url = os.environ.get("LLAMA_CPP_BASE_URL", "http://100.93.195.29:8000/v1")
-    model_name = os.environ.get("LLAMA_CPP_MODEL", "qwen4-35b-a3b")
+    model_name = os.environ.get("LLAMA_CPP_MODEL", "qwen3.8-27b")
 
     tools = [
         {
@@ -125,6 +125,8 @@ For each topic, search, extract event/CFP URLs, fetch details, and store them us
             "tools": tools,
             "temperature": 0.2,
             "max_tokens": 512,
+            # Thinking tokens count against max_tokens and can leave an empty reply.
+            "chat_template_kwargs": {"enable_thinking": False},
         }
 
         response = client.post("/chat/completions", json=payload)

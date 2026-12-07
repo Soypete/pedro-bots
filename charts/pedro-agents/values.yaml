@@ -109,7 +109,7 @@ discord:
 
 config:
   llamaCppBaseUrl: "http://100.93.195.29:8000/v1"
-  llamaCppModel: "qwen4-35b-a3b"
+  llamaCppModel: "qwen3.8-27b"
   logLevel: "INFO"
   maxPostsPerQuery: 20
   # Reddit fetch/classify tuning — defaults match what the cluster ran pre-Helm.
