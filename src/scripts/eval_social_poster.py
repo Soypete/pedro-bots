@@ -23,7 +23,7 @@ MODELS_TO_TEST = [
     "qwen3-next-80b",
 ]
 
-LLAMA_BASE_URL = os.environ.get("LLAMA_CPP_BASE_URL", "http://pedrogpt:8080/v1")
+LLAMA_BASE_URL = os.environ.get("LLAMA_CPP_BASE_URL", "http://pedrogpt:8000/v1")
 
 
 def get_llm(model: str, temperature: float = 0.2) -> ChatOpenAI:

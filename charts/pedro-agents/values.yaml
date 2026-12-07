@@ -108,8 +108,8 @@ discord:
   pingThreshold: 0.8
 
 config:
-  llamaCppBaseUrl: "http://100.121.229.114:8000/v1"
-  llamaCppModel: "qwen3.6-27b-mtp"
+  llamaCppBaseUrl: "http://100.93.195.29:8000/v1"
+  llamaCppModel: "qwen4-35b-a3b"
   logLevel: "INFO"
   maxPostsPerQuery: 20
   # Reddit fetch/classify tuning — defaults match what the cluster ran pre-Helm.
