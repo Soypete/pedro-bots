@@ -7,7 +7,7 @@ ENV_FLAGS = \
 	-e SUPABASE_URL -e SUPABASE_SERVICE_KEY \
 	-e POSTGRES_URL \
 	-e LLAMA_CPP_BASE_URL -e LLAMA_CPP_MODEL -e LOG_LEVEL \
-	--add-host=pedrogpt:100.121.229.114
+	--add-host=pedrogpt:100.93.195.29
 
 .PHONY: build monitor suggest social cfp push
 

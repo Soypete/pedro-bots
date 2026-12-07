@@ -19,8 +19,8 @@ def run_cfp_watch(dry_run: bool = False) -> None:
         dry_run,
     )
 
-    base_url = os.environ.get("LLAMA_CPP_BASE_URL", "http://100.121.229.114:8000/v1")
-    model_name = os.environ.get("LLAMA_CPP_MODEL", "qwen3.6-27b-mtp")
+    base_url = os.environ.get("LLAMA_CPP_BASE_URL", "http://100.93.195.29:8000/v1")
+    model_name = os.environ.get("LLAMA_CPP_MODEL", "qwen4-35b-a3b")
 
     tools = [
         {
