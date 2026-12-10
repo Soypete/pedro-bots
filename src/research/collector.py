@@ -186,9 +186,12 @@ def time_filter_for_days(days: int) -> str:
 class Collector:
     """Searches subreddits and traverses nested public replies under budget.
 
-    The plan is deterministic: (subreddit, query) pairs in config order, and
-    each search is followed immediately by its thread fetches, so threads are
-    collected from the first searches rather than after all of them.
+    The plan is deterministic: query-major (each query across every
+    subreddit, in config order, so a small run is not drawn from one
+    subreddit), and each search is followed immediately by its thread
+    fetches, so threads are collected from the first searches rather than
+    after all of them. Once ``max_threads`` threads are stored, no further
+    searches are sent.
 
     - ``max_threads`` (per run) counts unique threads actually stored; failed
       fetches do not use it up.
@@ -233,12 +236,15 @@ class Collector:
         stored: set[str] = set()
         searches = 0
 
-        for subreddit in subreddits:
-            for query in queries:
+        for query in queries:
+            for subreddit in subreddits:
                 row = CoverageRow(query=query, subreddit=subreddit, window_days=days)
                 result.coverage.append(row)
                 if result.interrupted:
                     row.mark_incomplete(f"not searched: {result.interrupt_reason}")
+                    continue
+                if len(stored) >= max_threads:
+                    row.mark_incomplete("not searched: max_threads cap reached")
                     continue
                 if self.max_searches is not None and searches >= self.max_searches:
                     row.mark_incomplete("not searched: max_searches cap reached")
