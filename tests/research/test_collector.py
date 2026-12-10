@@ -264,7 +264,8 @@ class _ScriptedClient:
         if thread_id in self.broken:
             raise RedditAPIError("boom", retryable=self.retryable)
         return {"id": thread_id, "title": "t", "selftext": "", "permalink": "/p",
-                "created_utc": 1, "subreddit": "s", "comments": [{"id": "c", "created_utc": 1}]}
+                "created_utc": 1, "subreddit": thread_id.split("-")[0],
+                "comments": [{"id": "c", "created_utc": 1}]}
 
 
 def test_max_threads_counts_stored_threads_not_failed_attempts():
@@ -291,8 +292,9 @@ def test_threads_are_fetched_right_after_each_search():
     client = _ScriptedClient(per_search=5)
     collector = Collector(client, Budget(100), max_threads_per_search=2)
     result = collector.run(["a", "b"], ["q1", "q2"], 30, max_threads=30)
+    # query-major: q1 across every subreddit, then q2
     assert client.calls[:4] == [
-        ("search", "a/q1"), ("thread", "a-q1-0"), ("thread", "a-q1-1"), ("search", "a/q2"),
+        ("search", "a/q1"), ("thread", "a-q1-0"), ("thread", "a-q1-1"), ("search", "b/q1"),
     ]
     assert len(result.threads) == 8  # 4 searches x 2
     assert all("max_threads_per_search" in r.reason for r in result.coverage)
@@ -307,7 +309,13 @@ def test_small_budget_still_yields_threads_with_many_planned_searches():
     result = collector.run(subs, queries, 30, max_threads=30)
     assert len(result.threads) == 30
     assert len(result.coverage) == 91
-    assert result.requests_used <= 150
+    # 15 searches x (1 search + 2 fetches); no searches after the cap
+    assert result.requests_used == 45
+    assert not result.interrupted
+    assert {t["subreddit"] for t in result.threads} == set(subs)
+    unsearched = [r for r in result.coverage if r.reason.startswith("not searched")]
+    assert len(unsearched) == 91 - 15
+    assert all(r.reason == "not searched: max_threads cap reached" for r in unsearched)
 
 
 def test_max_searches_cap_and_unsearched_pairs_get_coverage_rows():
