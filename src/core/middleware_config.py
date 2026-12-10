@@ -1,20 +1,35 @@
 import logging
 
+from haikeilabs.agentware.middleware import (
+    Action,
+    AuditFilter,
+    CallerContext,
+    Decision,
+    InMemoryAuditor,
+    MiddlewareImpl,
+)
 from langchain_core.tools import StructuredTool
-from pedro_agentware.middleware import InMemoryAuditor, MiddlewareImpl
-from pedro_agentware.middleware.audit import AuditFilter
-from pedro_agentware.middleware.policy import Policy, SimplePolicyEvaluator
 
 logger = logging.getLogger(__name__)
 
 
-def _load_policy() -> SimplePolicyEvaluator:
+class AllowAllPolicyEvaluator:
+    """Policy evaluator that allows every tool call.
+
+    Stand-in for the old ``SimplePolicyEvaluator`` (which lived in the retired
+    pedro-agentware fork). Mirrors its behavior: an empty rule list with
+    default-allow. Swap in a real evaluator when policies are added.
+    """
+
+    def evaluate(
+        self, tool_name: str, args: dict, caller: CallerContext
+    ) -> Decision:
+        return Decision(action=Action.ALLOW, reason="default allow")
+
+
+def _load_policy() -> AllowAllPolicyEvaluator:
     """Load default policy - allows all tools for now."""
-    policy = Policy(
-        rules=[],
-        default_deny=False,
-    )
-    return SimplePolicyEvaluator(policy)
+    return AllowAllPolicyEvaluator()
 
 
 def build_middleware() -> tuple[MiddlewareImpl, InMemoryAuditor]:
@@ -43,8 +58,6 @@ def _wrap_one(tool, middleware: MiddlewareImpl):
     tool_name = tool.name
     tool_description = tool.description
     tool_schema = getattr(tool, "args_schema", None)
-
-    from pedro_agentware.middleware.types import CallerContext
 
     default_caller = CallerContext(
         user_id="",

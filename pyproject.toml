@@ -20,6 +20,7 @@ dependencies = [
     "atproto>=0.0.15",
     "pytest>=8.0",
     "pytest-mock>=3.0",
+    "duckdb>=1.0",
 ]
 
 [project.scripts]
@@ -33,10 +34,11 @@ platforms = ["osx-arm64", "osx-64", "linux-aarch64"]
 python = "~=3.12"
 
 # All deps are PyPI-only; installed transitively via the editable package
-# When middleware-py is published to PyPI, replace the path with: middleware-py = ">=0.1.0"
+# haikeilabs-agentware is an editable local checkout until it is published to PyPI;
+# replace the path with: haikeilabs-agentware = ">=0.20.0"
 [tool.pixi.pypi-dependencies]
 pedro-bots = { path = ".", editable = true }
-pedro-agentware = { path = "/Users/soypete/code/pedro/pedro-agentware/python", editable = true }
+haikeilabs-agentware = { path = "/Users/soypete/code/haikei/Agentware/python", editable = true }
 
 [tool.pixi.tasks]
 monitor    = { cmd = "op run --env-file=.env -- python -m main agent --agent monitor", env = { PYTHONPATH = "src" } }
@@ -55,5 +57,5 @@ check      = { cmd = "op run --env-file=.env -- python scripts/check_scrape.py",
 docker-monitor = { cmd = "python -m main agent --agent monitor", env = { PYTHONPATH = "src" } }
 docker-suggest = { cmd = "python -m main agent --agent suggest", env = { PYTHONPATH = "src" } }
 docker-social  = { cmd = "python -m main agent --agent social-poster", env = { PYTHONPATH = "src" } }
-# Rebuild the local middleware-py wheel after changes to middleware-py source
-build-wheel = { cmd = "uv build --wheel /Users/soypete/code/pedro/pedro-agentware/python --out-dir ./local-packages/" }
+# Rebuild the local haikeilabs-agentware wheel after changes to the SDK source
+build-wheel = { cmd = "uv build --wheel /Users/soypete/code/haikei/Agentware/python --out-dir ./local-packages/" }
