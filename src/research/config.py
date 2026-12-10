@@ -46,16 +46,44 @@ PHRASE_QUERIES = [
 ]
 
 
+# Live and offline (synthetic fixture) data never share a DB or export dir.
+MODE_PATHS: dict[str, dict[str, str]] = {
+    "offline": {
+        "db_path": "data/research/offline/research.duckdb",
+        "export_dir": "data/research/offline",
+    },
+    "live": {
+        "db_path": "data/research/live/research.duckdb",
+        "export_dir": "data/research/live",
+    },
+}
+
+
 @dataclass
 class ResearchConfig:
-    """Resolved research configuration (config file + CLI overrides)."""
+    """Resolved research configuration (config file + CLI overrides).
 
-    db_path: str = "data/research/research.duckdb"
-    export_dir: str = "data/research"
+    ``db_path`` / ``export_dir`` follow the run mode (see ``use_mode``) unless
+    set explicitly (``--db`` / ``--export-dir``). Until a mode is chosen they
+    point at the offline paths, so nothing touches live data by default.
+    """
+
+    db_path: str = MODE_PATHS["offline"]["db_path"]
+    export_dir: str = MODE_PATHS["offline"]["export_dir"]
     days: int = 30
     max_threads: int = 30
     max_requests: int = 150
     max_reply_depth: int = 3
+    # fetch attempts per search, so one big result set cannot take the budget
+    max_threads_per_search: int | None = 3
+    # searches per run (None = no cap); unsearched pairs are listed in coverage
+    max_searches: int | None = None
+    # replace_more expansions per live thread; each costs one request
+    max_more_comments: int = 2
+    mode_paths: dict[str, dict[str, str]] = field(
+        default_factory=lambda: {m: dict(p) for m, p in MODE_PATHS.items()}
+    )
+    explicit_paths: set[str] = field(default_factory=set, repr=False)
     subreddits: list[str] = field(default_factory=lambda: list(SEED_SUBREDDITS))
     queries: list[str] = field(
         default_factory=lambda: PRODUCT_QUERIES + PHRASE_QUERIES
@@ -76,15 +104,26 @@ class ResearchConfig:
                 raw: dict[str, Any] = yaml.safe_load(f) or {}
             defaults = raw.get("defaults", {})
             for key in (
-                "db_path",
-                "export_dir",
                 "days",
                 "max_threads",
                 "max_requests",
                 "max_reply_depth",
+                "max_threads_per_search",
+                "max_searches",
+                "max_more_comments",
             ):
                 if key in defaults:
                     setattr(cfg, key, defaults[key])
+            # a single db_path/export_dir in the file applies to both modes
+            for key in ("db_path", "export_dir"):
+                if key in defaults:
+                    cfg.set_path(key, str(defaults[key]))
+            for mode, paths in (raw.get("paths") or {}).items():
+                if mode in cfg.mode_paths and isinstance(paths, dict):
+                    cfg.mode_paths[mode].update(
+                        {k: str(v) for k, v in paths.items() if k in ("db_path", "export_dir")}
+                    )
+            cfg.use_mode(live=False)
             if isinstance(defaults.get("subreddits"), list):
                 cfg.subreddits = [str(s) for s in defaults["subreddits"]]
             if isinstance(defaults.get("queries"), list):
@@ -98,21 +137,38 @@ class ResearchConfig:
             "max_threads": ("max_threads", int),
             "max_requests": ("max_requests", int),
             "max_reply_depth": ("max_reply_depth", int),
-            "db": ("db_path", str),
-            "export_dir": ("export_dir", str),
             "fixtures": ("fixtures_dir", str),
         }
         for attr, (target, caster) in mapping.items():
             value = getattr(args, attr, None)
             if value is not None:
                 setattr(self, target, caster(value))
+        for attr, target in (("db", "db_path"), ("export_dir", "export_dir")):
+            value = getattr(args, attr, None)
+            if value is not None:
+                self.set_path(target, str(value))
         for attr in ("subreddits", "queries"):
             value = getattr(args, attr, None)
             if value:
                 setattr(self, attr, list(value))
         for flag in ("keep_quotes", "no_llm", "offline", "live"):
-            if getattr(args, flag.replace("_", "_"), False):
+            if getattr(args, flag, False):
                 setattr(self, flag, True)
+        self.use_mode(live=self.live and not self.offline)
+        return self
+
+    def set_path(self, key: str, value: str) -> None:
+        """Explicitly set db_path or export_dir; it then ignores the mode."""
+        setattr(self, key, value)
+        self.explicit_paths.add(key)
+
+    def use_mode(self, live: bool) -> "ResearchConfig":
+        """Point db_path/export_dir at the live or offline defaults, keeping
+        any path that was set explicitly."""
+        paths = self.mode_paths["live" if live else "offline"]
+        for key in ("db_path", "export_dir"):
+            if key not in self.explicit_paths:
+                setattr(self, key, paths[key])
         return self
 
     def window_seconds(self) -> int:

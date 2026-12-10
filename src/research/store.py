@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS coverage (
     status TEXT NOT NULL DEFAULT 'complete',
     reason TEXT NOT NULL DEFAULT '',
     run_id TEXT NOT NULL,
-    PRIMARY KEY (query, subreddit)
+    PRIMARY KEY (run_id, query, subreddit)
 );
 
 CREATE TABLE IF NOT EXISTS checkpoints (
@@ -107,6 +107,22 @@ class Store:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = duckdb.connect(str(self.db_path))
         self.conn.execute(SCHEMA_SQL)
+        self._migrate_coverage_key()
+
+    def _migrate_coverage_key(self) -> None:
+        """Coverage used to be keyed (query, subreddit), so rows from older
+        runs survived next to newer ones and the export mixed runs. Re-key it
+        per run, keeping existing rows under their recorded run_id."""
+        row = self.conn.execute(
+            "SELECT constraint_column_names FROM duckdb_constraints() "
+            "WHERE table_name = 'coverage' AND constraint_type = 'PRIMARY KEY'"
+        ).fetchone()
+        if row is None or "run_id" in row[0]:
+            return
+        self.conn.execute("ALTER TABLE coverage RENAME TO coverage_legacy")
+        self.conn.execute(SCHEMA_SQL)
+        self.conn.execute("INSERT INTO coverage SELECT * FROM coverage_legacy")
+        self.conn.execute("DROP TABLE coverage_legacy")
 
     def close(self) -> None:
         try:
@@ -123,6 +139,27 @@ class Store:
             [run_id, json.dumps(params, sort_keys=True), utcnow()],
         )
         return run_id
+
+    def run_modes(self) -> set[str]:
+        """Modes ('live' / 'offline') of every run recorded in this DB."""
+        modes = set()
+        for (params_json,) in self.conn.execute("SELECT params_json FROM runs").fetchall():
+            params = json.loads(params_json)
+            modes.add(params.get("mode") or ("live" if params.get("live") else "offline"))
+        return modes
+
+    def latest_run_id(self) -> str | None:
+        """The most recently started run, or None for an empty store."""
+        row = self.conn.execute(
+            "SELECT run_id FROM runs ORDER BY started_at DESC, rowid DESC LIMIT 1"
+        ).fetchone()
+        return row[0] if row else None
+
+    def run_requests_used(self, run_id: str) -> int | None:
+        row = self.conn.execute(
+            "SELECT requests_used FROM runs WHERE run_id = ?", [run_id]
+        ).fetchone()
+        return row[0] if row else None
 
     def finish_run(self, run_id: str, requests_used: int, status: str = "complete") -> None:
         self.conn.execute(
@@ -322,15 +359,14 @@ class Store:
                                   threads_fetched, comments_fetched, requests_used,
                                   status, reason, run_id)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (query, subreddit) DO UPDATE SET
+            ON CONFLICT (run_id, query, subreddit) DO UPDATE SET
                 window_days = excluded.window_days,
                 threads_found = excluded.threads_found,
                 threads_fetched = excluded.threads_fetched,
                 comments_fetched = excluded.comments_fetched,
                 requests_used = excluded.requests_used,
                 status = excluded.status,
-                reason = excluded.reason,
-                run_id = excluded.run_id
+                reason = excluded.reason
             """,
             [
                 row["query"],
@@ -387,10 +423,17 @@ class Store:
         cols = [d[0] for d in cur.description]
         return [dict(zip(cols, r)) for r in cur.fetchall()]
 
-    def all_coverage(self) -> list[dict[str, Any]]:
-        cur = self.conn.execute(
-            "SELECT * FROM coverage ORDER BY query, subreddit"
-        )
+    def all_coverage(self, run_id: str | None = None) -> list[dict[str, Any]]:
+        """Coverage rows; all runs, or only ``run_id``'s."""
+        if run_id is None:
+            cur = self.conn.execute(
+                "SELECT * FROM coverage ORDER BY run_id, query, subreddit"
+            )
+        else:
+            cur = self.conn.execute(
+                "SELECT * FROM coverage WHERE run_id = ? ORDER BY query, subreddit",
+                [run_id],
+            )
         cols = [d[0] for d in cur.description]
         return [dict(zip(cols, r)) for r in cur.fetchall()]
 

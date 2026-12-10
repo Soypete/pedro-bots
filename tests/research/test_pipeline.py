@@ -207,3 +207,72 @@ def test_vendor_post_tagged_as_promotion(workspace):
     rows = _read_csv(workspace["export"] / "evidence.csv")
     t105 = next(r for r in rows if r["thread_id"] == "t105")
     assert t105["evidence_type"] == "vendor_promotion"
+
+# ---- live / offline separation (pilot bug 3) --------------------------------
+
+
+def test_offline_and_live_default_to_separate_db_and_exports(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from research.config import ResearchConfig
+
+    monkeypatch.chdir(tmp_path)
+    result = run_pipeline(fixtures_dir=FIXTURES)  # offline, default paths
+    assert result.export_dir == Path("data/research/offline")
+    assert (tmp_path / "data/research/offline/research.duckdb").exists()
+    assert (tmp_path / "data/research/offline/evidence.csv").exists()
+    assert not (tmp_path / "data/research/live").exists()
+
+    live = ResearchConfig.load().apply_cli(SimpleNamespace(live=True))
+    offline = ResearchConfig.load().apply_cli(SimpleNamespace(offline=True))
+    assert live.db_path != offline.db_path
+    assert live.export_dir != offline.export_dir
+    assert "live" in live.db_path and "live" in live.export_dir
+
+    # --db / --export-dir still override, whatever the mode
+    custom = ResearchConfig.load().apply_cli(
+        SimpleNamespace(live=True, db="x.duckdb", export_dir="out")
+    )
+    assert (custom.db_path, custom.export_dir) == ("x.duckdb", "out")
+
+
+def test_live_run_refuses_a_db_holding_offline_runs(workspace, monkeypatch):
+    """Fixture rows must never reach a live export (pilot exported t100..t106)."""
+    from research.pipeline import MixedModeError
+
+    run_pipeline(db_path=workspace["db"], export_dir=workspace["export"], fixtures_dir=FIXTURES)
+
+    def no_network(*a, **k):
+        raise AssertionError("must refuse before building a Reddit client")
+
+    monkeypatch.setattr("research.pipeline.PrawClient", no_network)
+    with pytest.raises(MixedModeError, match="offline"):
+        run_pipeline(live=True, db_path=workspace["db"], export_dir=workspace["export"])
+    store = Store(workspace["db"])
+    assert store.run_modes() == {"offline"}  # the refused run left no trace
+    store.close()
+
+
+# ---- coverage reconciles with the run's budget (pilot bug 4) ----------------
+
+
+def test_coverage_export_is_one_run_and_sums_to_its_requests(workspace):
+    store = Store(workspace["db"])
+    # a stale row from an earlier run for a pair the next run also plans
+    old = store.start_run({"mode": "offline"})
+    store.upsert_coverage(
+        {"query": "wrong tool", "subreddit": "sysadmin", "requests_used": 61, "run_id": old}
+    )
+    store.close()
+
+    result = run_pipeline(
+        db_path=workspace["db"], export_dir=workspace["export"], fixtures_dir=FIXTURES
+    )
+    rows = _read_csv(workspace["export"] / "coverage.csv")
+    assert sum(int(r["requests_used"]) for r in rows) == result.requests_used
+    store = Store(workspace["db"])
+    assert store.run_requests_used(result.run_id) == result.requests_used
+    # one row per planned (query, subreddit) pair of this run
+    cfg_pairs = len(store.all_coverage(result.run_id))
+    store.close()
+    assert len(rows) == cfg_pairs
