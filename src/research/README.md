@@ -40,6 +40,18 @@ Credentials are never printed, logged, or committed.
   `threads_found, threads_fetched, comments_fetched, requests_used,
   status (complete|incomplete), reason`. A query that returned zero results is
   `complete`; a query cut short by budget caps or API errors is `incomplete`.
+- `data/research/README.txt` — the representativeness note below, written
+  next to the CSVs on every export.
+
+## Not representative
+
+The sample is bounded by the chosen seed subreddits, the product and phrase
+queries, the search window (default 30 days), and the request budget. It is
+**not representative of all builders** — communities that do not post in these
+subreddits, phrasings outside the query list, and older incidents are
+systematically missing. Read the evidence as qualitative signal about failure
+modes, not as a frequency estimate or population sample; consult
+`coverage.csv` for what was and was not collected.
 
 ## Privacy defaults
 
