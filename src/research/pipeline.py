@@ -1,0 +1,226 @@
+"""Pipeline orchestration for the HAI-1297 research CLI.
+
+search -> traverse replies -> dedupe -> store (DuckDB) -> tag -> export CSV.
+
+Offline mode uses FakeRedditClient + RulesTagger (no network, no model).
+Live mode requires --live and real credentials; it is gated by an explicit
+flag so a stray run can never hit Reddit or the model accidentally.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+
+from research.collector import (
+    Budget,
+    Collector,
+    FakeRedditClient,
+    PrawClient,
+    RateLimiter,
+    store_collection,
+)
+from research.config import ResearchConfig
+from research.exporter import export_csv
+from research.store import Store
+from research.tagger import EvidenceItem, RulesTagger, Tagger
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class PipelineResult:
+    run_id: str
+    threads_stored: int
+    comments_stored: int
+    evidence_rows: int
+    requests_used: int
+    interrupted: bool
+    interrupt_reason: str
+    export_dir: Path | None = None
+
+
+def _incident_id_for(thread_id: str) -> str:
+    """Stable incident id: one incident per thread, counted once."""
+    return f"thread-{thread_id}"
+
+
+def build_evidence_items(store: Store) -> list[EvidenceItem]:
+    """Build taggable evidence items from stored threads.
+
+    Thread bodies are the incident origins; replies inherit their thread's
+    incident id (parent_id carries the chain), so a retelling never creates
+    a second incident. A nested reply that changes the rollout stage (or
+    adds symptom signal) is folded into the thread's text so the evidence
+    row reflects the latest state of the incident, not just the OP.
+    """
+    items: list[EvidenceItem] = []
+    comments_by_thread: dict[str, list[dict]] = {}
+    for c in store.all_comments():
+        comments_by_thread.setdefault(c["thread_id"], []).append(c)
+
+    for t in store.all_threads():
+        text = f"{t['title']}\n{t['selftext']}".strip()
+        if not text:
+            continue
+        # fold in nested reply signals (rollout-stage changes, updates)
+        replies = comments_by_thread.get(t["thread_id"], [])
+        reply_text = "\n".join(
+            f"[reply] {c['body']}" for c in sorted(replies, key=lambda c: c["utc_date"])
+        )
+        if reply_text:
+            text = f"{text}\n{reply_text}"
+        iid = _incident_id_for(t["thread_id"])
+        items.append(
+            EvidenceItem(
+                incident_id=iid,
+                thread_id=t["thread_id"],
+                comment_id=None,
+                text=text,
+                search_term=t.get("search_term", ""),
+                subreddit=t.get("subreddit", ""),
+            )
+        )
+    return items
+
+
+def run_pipeline(
+    config: ResearchConfig | None = None,
+    *,
+    live: bool = False,
+    no_llm: bool = False,
+    keep_quotes: bool = False,
+    db_path: str | Path | None = None,
+    export_dir: str | Path | None = None,
+    fixtures_dir: str | Path | None = None,
+    tagger: Tagger | None = None,
+) -> PipelineResult:
+    """Execute one full pipeline run. Idempotent: reruns upsert, never duplicate."""
+    config = config or ResearchConfig.load()
+    if db_path is not None:
+        config.db_path = str(db_path)
+    if export_dir is not None:
+        config.export_dir = str(export_dir)
+
+    store = Store(config.db_path)
+    run_id = store.start_run(
+        {
+            "live": live,
+            "no_llm": no_llm,
+            "keep_quotes": keep_quotes,
+            "days": config.days,
+            "max_threads": config.max_threads,
+            "max_requests": config.max_requests,
+        }
+    )
+
+    # ---- collect -----------------------------------------------------------
+    if live:
+        client = PrawClient()  # raises if credentials are missing
+    else:
+        fx = Path(fixtures_dir) if fixtures_dir else None
+        if fx is None:
+            fx = (
+                Path(__file__).resolve().parent.parent.parent
+                / "tests"
+                / "fixtures"
+                / "research"
+            )
+        client = FakeRedditClient(fx)
+
+    budget = Budget(config.max_requests)
+    collector = Collector(
+        client, budget, RateLimiter(), max_reply_depth=config.max_reply_depth
+    )
+    result = collector.run(
+        config.subreddits,
+        config.queries,
+        config.days,
+        config.max_threads,
+    )
+
+    # ---- store (dedupe via upserts keyed on reddit ids) --------------------
+    store_collection(store, result, run_id)
+    threads_stored = len(result.threads)
+    comments_stored = sum(len(t.get("comments", [])) for t in result.threads)
+
+    # ---- tag ----------------------------------------------------------------
+    if tagger is None:
+        if no_llm or not live:
+            tagger = RulesTagger()
+        else:
+            from research.tagger import AgentwareTagger
+
+            tagger = AgentwareTagger(_make_backend())
+
+    items = build_evidence_items(store)
+    tags = tagger.tag(items) if items else {}
+
+    # ---- evidence rows -------------------------------------------------------
+    threads = {t["thread_id"]: t for t in store.all_threads()}
+    evidence_rows = 0
+    for item in items:
+        tag = tags.get(item.incident_id)
+        if tag is None:
+            continue
+        thread = threads.get(item.thread_id, {})
+        store.upsert_evidence(
+            {
+                "incident_id": item.incident_id,
+                "thread_id": item.thread_id,
+                "comment_id": None,
+                "parent_id": "",
+                "permalink": thread.get("permalink", ""),
+                "utc_date": thread.get("utc_date"),
+                "subreddit": item.subreddit,
+                "search_term": item.search_term,
+                "workflow": tag.workflow,
+                "rollout_stage": tag.rollout_stage,
+                "symptom": tag.symptom,
+                "operational_impact": tag.operational_impact,
+                "workaround": tag.workaround,
+                "topic": tag.topic,
+                "evidence_type": tag.evidence_type,
+                "location": tag.location,
+                "quote": None,  # paraphrases only; raw quotes gated by --keep-quotes at export
+                "run_id": run_id,
+            }
+        )
+        evidence_rows += 1
+
+    store.finish_run(
+        run_id, result.requests_used, "interrupted" if result.interrupted else "complete"
+    )
+
+    # ---- export ---------------------------------------------------------------
+    out_dir = Path(config.export_dir)
+    export_csv(store, out_dir, keep_quotes=keep_quotes)
+    store.close()
+
+    return PipelineResult(
+        run_id=run_id,
+        threads_stored=threads_stored,
+        comments_stored=comments_stored,
+        evidence_rows=evidence_rows,
+        requests_used=result.requests_used,
+        interrupted=result.interrupted,
+        interrupt_reason=result.interrupt_reason,
+        export_dir=out_dir,
+    )
+
+
+def _make_backend():
+    """Build the live LLM backend from environment config."""
+    import os
+
+    from haikeilabs.agentware.llm.openai_backend import OpenAIBackend
+
+    base_url = os.environ.get("LLAMA_CPP_BASE_URL", "http://pedrogpt:8000/v1")
+    model = os.environ.get("LLAMA_CPP_MODEL", "qwen4-35b-a3b")
+    return OpenAIBackend(model=model, base_url=base_url, api_key="")
+
+
+def delete_by_reddit_id(store: Store, reddit_id: str) -> dict[str, int]:
+    """Delete a thread or comment and everything linked to it."""
+    return store.delete_by_reddit_id(reddit_id)
