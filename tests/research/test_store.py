@@ -199,7 +199,7 @@ def test_coverage_upsert_and_distinguishable_status(store):
     rows = {(r["query"], r["subreddit"]): r for r in store.all_coverage()}
     assert rows[("zero results query", "AI_Agents")]["status"] == "complete"
     assert rows[("limited query", "n8n")]["status"] == "incomplete"
-    # rerun upserts instead of duplicating
+    # re-recording a row within the same run upserts instead of duplicating
     store.upsert_coverage(
         {
             "query": "zero results query",
@@ -207,10 +207,56 @@ def test_coverage_upsert_and_distinguishable_status(store):
             "window_days": 30,
             "threads_found": 0,
             "status": "complete",
-            "run_id": "run2",
+            "run_id": "run1",
         }
     )
     assert store.count_table("coverage") == 2
+    # another run's coverage is kept separately, never mixed into run1's
+    store.upsert_coverage(
+        {
+            "query": "zero results query",
+            "subreddit": "AI_Agents",
+            "window_days": 30,
+            "requests_used": 1,
+            "status": "complete",
+            "run_id": "run2",
+        }
+    )
+    assert store.count_table("coverage") == 3
+    assert len(store.all_coverage("run1")) == 2
+    assert [r["run_id"] for r in store.all_coverage("run2")] == ["run2"]
+
+
+def test_legacy_coverage_table_is_rekeyed_per_run(tmp_path):
+    """A DB created before coverage was keyed per run is migrated in place."""
+    import duckdb
+
+    db = tmp_path / "legacy.duckdb"
+    conn = duckdb.connect(str(db))
+    conn.execute(
+        """CREATE TABLE coverage (query TEXT NOT NULL, subreddit TEXT NOT NULL,
+        window_days INTEGER NOT NULL, threads_found INTEGER DEFAULT 0,
+        threads_fetched INTEGER DEFAULT 0, comments_fetched INTEGER DEFAULT 0,
+        requests_used INTEGER DEFAULT 0, status TEXT NOT NULL DEFAULT 'complete',
+        reason TEXT NOT NULL DEFAULT '', run_id TEXT NOT NULL,
+        PRIMARY KEY (query, subreddit))"""
+    )
+    conn.execute("INSERT INTO coverage VALUES ('q', 's', 30, 1, 1, 0, 2, 'complete', '', 'old')")
+    conn.close()
+
+    s = Store(db)
+    assert [r["run_id"] for r in s.all_coverage()] == ["old"]
+    s.upsert_coverage({"query": "q", "subreddit": "s", "run_id": "new"})
+    assert s.count_table("coverage") == 2
+    s.close()
+
+
+def test_run_modes_and_latest_run(store):
+    assert store.run_modes() == set() and store.latest_run_id() is None
+    store.start_run({"live": False})  # legacy params without "mode"
+    live_id = store.start_run({"mode": "live", "live": True})
+    assert store.run_modes() == {"offline", "live"}
+    assert store.latest_run_id() == live_id
 
 
 def test_checkpoint_roundtrip(store):

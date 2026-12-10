@@ -101,16 +101,21 @@ def export_evidence(
     return path
 
 
-def export_coverage(store, out_dir: str | Path) -> Path:
-    """Write coverage.csv. Returns the path."""
+def export_coverage(store, out_dir: str | Path, run_id: str | None = None) -> Path:
+    """Write coverage.csv for one run (default: the latest). Returns the path.
+
+    Coverage describes what a single run did and did not collect, so rows of
+    different runs are never mixed: requests_used sums to that run's total.
+    """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / "coverage.csv"
+    run_id = run_id or store.latest_run_id()
 
     with path.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=COVERAGE_COLUMNS)
         writer.writeheader()
-        for row in store.all_coverage():
+        for row in store.all_coverage(run_id):
             writer.writerow(
                 {
                     "query": row["query"],
@@ -142,10 +147,15 @@ def write_readme_note(out_dir: str | Path) -> Path:
     return path
 
 
-def export_csv(store, out_dir: str | Path, keep_quotes: bool = False) -> dict[str, Path]:
-    """Export all research CSVs plus the README.txt note. Returns {name: path}."""
+def export_csv(
+    store, out_dir: str | Path, keep_quotes: bool = False, run_id: str | None = None
+) -> dict[str, Path]:
+    """Export all research CSVs plus the README.txt note. Returns {name: path}.
+
+    Coverage is for ``run_id`` (default: the store's latest run).
+    """
     return {
         "evidence": export_evidence(store, out_dir, keep_quotes=keep_quotes),
-        "coverage": export_coverage(store, out_dir),
+        "coverage": export_coverage(store, out_dir, run_id=run_id),
         "readme": write_readme_note(out_dir),
     }
