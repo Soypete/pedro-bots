@@ -170,6 +170,9 @@ def _run_research(args: argparse.Namespace) -> None:
             + (f" [INTERRUPTED: {result.interrupt_reason}]" if result.interrupted else "")
         )
         print(f"exports in {result.export_dir}")
+        from research.exporter import NOT_REPRESENTATIVE_NOTE
+
+        print(NOT_REPRESENTATIVE_NOTE)
     elif args.research_command == "export":
         store = Store(cfg.db_path)
         paths = export_csv(store, cfg.export_dir, keep_quotes=cfg.keep_quotes)
