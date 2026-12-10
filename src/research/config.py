@@ -94,10 +94,10 @@ class ResearchConfig:
     def apply_cli(self, args: Any) -> "ResearchConfig":
         """Apply CLI flag overrides (only values explicitly provided)."""
         mapping = {
-            "days": int,
-            "max_threads": int,
-            "max_requests": int,
-            "max_reply_depth": int,
+            "days": ("days", int),
+            "max_threads": ("max_threads", int),
+            "max_requests": ("max_requests", int),
+            "max_reply_depth": ("max_reply_depth", int),
             "db": ("db_path", str),
             "export_dir": ("export_dir", str),
             "fixtures": ("fixtures_dir", str),

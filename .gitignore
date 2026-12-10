@@ -31,3 +31,6 @@ alembic.ini
 
 # Test/cache
 .pytest_cache/
+
+# Research pipeline state (DuckDB + CSV exports)
+data/research/
