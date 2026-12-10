@@ -28,9 +28,14 @@ TIME_FILTERS = {"all", "year", "month", "week", "day", "hour"}
 class RedditAPIError(Exception):
     """Raised when the Reddit API returns an error we cannot recover from."""
 
-    def __init__(self, message: str, status_code: int | None = None) -> None:
+    def __init__(
+        self, message: str, status_code: int | None = None, retryable: bool = True
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
+        # False for errors a retry cannot fix (404/403, programming errors):
+        # retrying those only burns request budget.
+        self.retryable = retryable
 
 
 class BudgetExhaustedError(Exception):
@@ -41,6 +46,11 @@ class RedditClient(Protocol):
     """Minimal surface the collector needs from a Reddit client.
 
     Implemented by praw in live mode and by FakeRedditClient in tests.
+
+    A client that sets ``meters_requests = True`` spends against the shared
+    Budget itself, once per HTTP request (PrawClient does, so replace_more
+    expansions and the OAuth token fetch are counted too). For any other client
+    the Collector spends one request per search and per thread fetch.
     """
 
     def search(self, subreddit: str, query: str, time_filter: str) -> list[dict[str, Any]]:
@@ -144,6 +154,14 @@ class CoverageRow:
     status: str = "complete"
     reason: str = ""
 
+    def mark_incomplete(self, reason: str) -> None:
+        """Mark the row incomplete, keeping every distinct reason."""
+        self.status = "incomplete"
+        reasons = [r for r in self.reason.split("; ") if r]
+        if reason not in reasons:
+            reasons.append(reason)
+        self.reason = "; ".join(reasons)
+
 
 @dataclass
 class CollectionResult:
@@ -166,7 +184,20 @@ def time_filter_for_days(days: int) -> str:
 
 
 class Collector:
-    """Searches subreddits and traverses nested public replies under budget."""
+    """Searches subreddits and traverses nested public replies under budget.
+
+    The plan is deterministic: (subreddit, query) pairs in config order, and
+    each search is followed immediately by its thread fetches, so threads are
+    collected from the first searches rather than after all of them.
+
+    - ``max_threads`` (per run) counts unique threads actually stored; failed
+      fetches do not use it up.
+    - ``max_threads_per_search`` bounds fetch attempts per search so one large
+      result set cannot spend the whole budget (None = no cap).
+    - ``max_searches`` bounds the number of searches (None = no cap). Pairs
+      past the cap, or after the budget runs out, still get a coverage row
+      marked incomplete, so coverage lists everything that was planned.
+    """
 
     def __init__(
         self,
@@ -174,11 +205,20 @@ class Collector:
         budget: Budget,
         limiter: RateLimiter | None = None,
         max_reply_depth: int = 3,
+        max_threads_per_search: int | None = None,
+        max_searches: int | None = None,
     ) -> None:
         self.client = client
         self.budget = budget
         self.limiter = limiter or RateLimiter()
         self.max_reply_depth = max_reply_depth
+        self.max_threads_per_search = max_threads_per_search
+        self.max_searches = max_searches
+
+    def _spend(self) -> None:
+        """Count one request unless the client meters its own HTTP calls."""
+        if not getattr(self.client, "meters_requests", False):
+            self.budget.spend(1)
 
     def run(
         self,
@@ -189,86 +229,105 @@ class Collector:
     ) -> CollectionResult:
         result = CollectionResult()
         tf = time_filter_for_days(days)
-        seen_thread_ids: set[str] = set()
+        attempted: set[str] = set()
+        stored: set[str] = set()
+        searches = 0
 
         for subreddit in subreddits:
             for query in queries:
                 row = CoverageRow(query=query, subreddit=subreddit, window_days=days)
+                result.coverage.append(row)
+                if result.interrupted:
+                    row.mark_incomplete(f"not searched: {result.interrupt_reason}")
+                    continue
+                if self.max_searches is not None and searches >= self.max_searches:
+                    row.mark_incomplete("not searched: max_searches cap reached")
+                    continue
+
                 req_before = self.budget.used
                 try:
-                    submissions = self.client.search(subreddit, query, tf)
-                    self.budget.spend(1)
+                    searches += 1
+                    submissions = self._search(subreddit, query, tf)
                     row.threads_found = len(submissions)
-
-                    for sub in submissions:
-                        if len(seen_thread_ids) >= max_threads:
-                            row.status = "incomplete"
-                            row.reason = "max_threads cap reached"
-                            break
-                        thread_id = sub["id"]
-                        if thread_id in seen_thread_ids:
-                            continue
-                        seen_thread_ids.add(thread_id)
-                        try:
-                            thread = self._fetch_thread(thread_id)
-                        except BudgetExhaustedError:
-                            row.status = "incomplete"
-                            row.reason = "request budget exhausted"
-                            result.interrupted = True
-                            result.interrupt_reason = row.reason
-                            break
-                        except RedditAPIError as e:
-                            row.status = "incomplete"
-                            row.reason = f"api_error: {e}"
-                            logger.warning(
-                                "thread %s fetch failed: %s", thread_id, e
-                            )
-                            continue
-
-                        thread["search_term"] = query
-                        result.threads.append(thread)
-                        row.threads_fetched += 1
-                        row.comments_fetched += len(thread.get("comments", []))
-
-                    if result.interrupted:
-                        # record the interrupted row before breaking out
-                        row.requests_used = self.budget.used - req_before
-                        result.coverage.append(row)
-                        break
+                    self._fetch_threads(
+                        row, submissions, query, attempted, stored, max_threads, result
+                    )
                 except BudgetExhaustedError:
-                    row.status = "incomplete"
-                    row.reason = "request budget exhausted"
+                    row.mark_incomplete("request budget exhausted")
                     result.interrupted = True
-                    result.interrupt_reason = row.reason
-                    row.requests_used = self.budget.used - req_before
-                    result.coverage.append(row)
-                    break
+                    result.interrupt_reason = "request budget exhausted"
                 except RedditAPIError as e:
-                    row.status = "incomplete"
-                    row.reason = f"api_error: {e}"
+                    row.mark_incomplete(f"api_error: {e}")
                     logger.warning("search failed %s/%s: %s", subreddit, query, e)
-
+                # every request made while this row was active is attributed
+                # to it exactly once, so the rows sum to budget.used
                 row.requests_used = self.budget.used - req_before
-                result.coverage.append(row)
-
-            if result.interrupted:
-                break
 
         result.requests_used = self.budget.used
         return result
 
+    def _search(self, subreddit: str, query: str, tf: str) -> list[dict[str, Any]]:
+        self.limiter.wait_if_needed()
+        self._spend()  # before the call: a request we cannot afford is never sent
+        return self.client.search(subreddit, query, tf)
+
+    def _fetch_threads(
+        self,
+        row: CoverageRow,
+        submissions: list[dict[str, Any]],
+        query: str,
+        attempted: set[str],
+        stored: set[str],
+        max_threads: int,
+        result: CollectionResult,
+    ) -> None:
+        """Fetch this search's threads. BudgetExhaustedError propagates."""
+        attempts = 0
+        for sub in submissions:
+            thread_id = sub["id"]
+            if thread_id in attempted:
+                continue
+            if len(stored) >= max_threads:
+                row.mark_incomplete("max_threads cap reached")
+                return
+            if (
+                self.max_threads_per_search is not None
+                and attempts >= self.max_threads_per_search
+            ):
+                row.mark_incomplete("max_threads_per_search cap reached")
+                return
+            attempted.add(thread_id)
+            attempts += 1
+            try:
+                thread = self._fetch_thread(thread_id)
+            except RedditAPIError as e:
+                row.mark_incomplete(f"api_error: {e}")
+                logger.warning("thread %s fetch failed: %s", thread_id, e)
+                continue
+            thread["search_term"] = query
+            result.threads.append(thread)
+            stored.add(thread_id)
+            row.threads_fetched += 1
+            row.comments_fetched += len(thread.get("comments", []))
+
     def _fetch_thread(self, thread_id: str) -> dict[str, Any]:
-        """Fetch one thread with nested comments, honoring rate limits."""
+        """Fetch one thread with nested comments, honoring rate limits.
+
+        Only retryable errors are retried; a deterministic failure (404,
+        programming error) fails fast instead of burning budget on retries.
+        """
         last_error: RedditAPIError | None = None
         for attempt in range(self.limiter.max_retries + 1):
             self.limiter.wait_if_needed()
             try:
-                self.budget.spend(1)
+                self._spend()
                 return self.client.get_thread(thread_id)
             except BudgetExhaustedError:
                 raise
             except RedditAPIError as e:
                 last_error = e
+                if not e.retryable:
+                    break
                 if attempt < self.limiter.max_retries:
                     delay = self.limiter.backoff_delay(attempt)
                     logger.warning(
@@ -295,41 +354,119 @@ class Collector:
         return flat
 
 
+def _bare_id(fullname: str) -> str:
+    """'t1_abc' / 't3_xyz' -> 'abc' / 'xyz' (Reddit fullname -> id)."""
+    prefix, sep, rest = (fullname or "").partition("_")
+    return rest if sep and len(prefix) == 2 and prefix.startswith("t") else fullname or ""
+
+
+def _metered_requestor_class():
+    """A prawcore Requestor that spends one Budget request per HTTP call.
+
+    Metering at the HTTP layer counts everything PRAW sends: the OAuth token
+    fetch, searches, submission fetches, replace_more expansions, and
+    prawcore's own retries. The budget is checked before the request is sent.
+    """
+    import prawcore
+
+    class MeteredRequestor(prawcore.Requestor):
+        def __init__(self, *args: Any, budget: Budget, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self._budget = budget
+
+        def request(self, *args: Any, **kwargs: Any):
+            self._budget.spend(1)
+            return super().request(*args, **kwargs)
+
+    return MeteredRequestor
+
+
+def _api_error_from(exc: Exception) -> RedditAPIError:
+    """Normalize a PRAW/prawcore exception; only transient errors retry."""
+    import prawcore
+
+    if isinstance(exc, prawcore.exceptions.ResponseException):
+        status = exc.response.status_code
+        return RedditAPIError(
+            str(exc), status_code=status, retryable=status == 429 or status >= 500
+        )
+    if isinstance(exc, prawcore.exceptions.RequestException):
+        return RedditAPIError(str(exc), retryable=True)  # network-level
+    return RedditAPIError(f"{type(exc).__name__}: {exc}", retryable=False)
+
+
 class PrawClient:
     """Live Reddit client over PRAW (official OAuth Data API only).
 
     Credentials come from environment variables injected by op run; they are
-    never logged. Rate-limit headers are observed and retried per guidance.
+    never logged. Uses only PRAW's public API. With a ``budget`` the client
+    meters every HTTP request itself (``meters_requests``); prawcore observes
+    the X-Ratelimit headers and sleeps as needed.
+
+    ``credentials`` (client_id, client_secret, user_agent) and ``session`` (a
+    requests.Session-compatible object) exist so tests can drive real PRAW
+    objects against canned HTTP responses without the network.
     """
 
-    def __init__(self) -> None:
-        import os
+    SEARCH_LIMIT = 100  # one listing page = one request
 
+    def __init__(
+        self,
+        budget: Budget | None = None,
+        *,
+        max_reply_depth: int = 3,
+        max_more_comments: int = 0,
+        credentials: tuple[str, str, str] | None = None,
+        session: Any = None,
+    ) -> None:
         import praw
 
-        from core.config import get_secret
+        if credentials is None:
+            from core.config import get_secret
 
-        client_id = get_secret("reddit_client_id")
-        client_secret = get_secret("reddit_client_secret")
-        user_agent = get_secret("reddit_user_agent") or "RedditWatch/1.0"
+            credentials = (
+                get_secret("reddit_client_id") or "",
+                get_secret("reddit_client_secret") or "",
+                get_secret("reddit_user_agent") or "RedditWatch/1.0",
+            )
+        client_id, client_secret, user_agent = credentials
         if not client_id or not client_secret:
             raise RedditAPIError(
                 "REDDIT_CLIENT_ID or REDDIT_CLIENT_SECRET not found in environment"
             )
+        self.budget = budget
+        self.meters_requests = budget is not None
+        self.max_reply_depth = max_reply_depth
+        self.max_more_comments = max_more_comments
+
+        kwargs: dict[str, Any] = {}
+        requestor_kwargs: dict[str, Any] = {}
+        if session is not None:
+            requestor_kwargs["session"] = session
+        if budget is not None:
+            kwargs["requestor_class"] = _metered_requestor_class()
+            requestor_kwargs["budget"] = budget
+        if requestor_kwargs:
+            kwargs["requestor_kwargs"] = requestor_kwargs
         self._praw = praw.Reddit(
             client_id=client_id,
             client_secret=client_secret,
             user_agent=user_agent,
             ratelimit_seconds=300,
             check_for_async=False,
+            check_for_updates=False,  # no PyPI call on construction
+            **kwargs,
         )
+
     def search(self, subreddit: str, query: str, time_filter: str) -> list[dict[str, Any]]:
         if time_filter not in TIME_FILTERS:
             time_filter = "month"
         try:
             sub = self._praw.subreddit(subreddit)
             out = []
-            for submission in sub.search(query, sort="relevance", time_filter=time_filter):
+            for submission in sub.search(
+                query, sort="relevance", time_filter=time_filter, limit=self.SEARCH_LIMIT
+            ):
                 out.append(
                     {
                         "id": submission.id,
@@ -341,38 +478,47 @@ class PrawClient:
                     }
                 )
             return out
+        except BudgetExhaustedError:
+            raise
         except Exception as e:  # noqa: BLE001 - normalize to RedditAPIError
-            raise RedditAPIError(str(e)) from e
+            raise _api_error_from(e) from e
+
+    def _more_comments_limit(self) -> int:
+        """replace_more expansions allowed: each one is one request."""
+        if self.budget is None:
+            return self.max_more_comments
+        return max(0, min(self.max_more_comments, self.budget.remaining))
 
     def get_thread(self, thread_id: str) -> dict[str, Any]:
+        import praw
+
         try:
             submission = self._praw.submission(id=thread_id)
-            submission.comments.replace_more(limit=0)
-            comments = []
-
-            def walk(comment_list, depth):
-                for c in comment_list:
-                    if getattr(c, "body", None) in ("[deleted]", "[removed]"):
-                        continue
-                    parent = getattr(c, "parent_id", "") or ""
-                    entry = {
-                        "id": c.id,
-                        "parent_id": parent,
-                        "body": c.body or "",
-                        "permalink": f"https://reddit.com{getattr(c, 'permalink', '')}",
-                        "created_utc": c.created_utc,
-                        "depth": depth,
-                    }
-                    comments.append(entry)
-                    if depth < 10:
-                        try:
-                            replies = getattr(c, "replies", None)
-                            if replies is not None:
-                                walk(replies, depth + 1)
-                        except Exception:
-                            pass
-
-            walk(submission.comments._first_comment_tree, 0)
+            forest = submission.comments  # first access fetches the thread
+            forest.replace_more(limit=self._more_comments_limit())
+            comments: list[dict[str, Any]] = []
+            stack = [(c, 0) for c in reversed(list(forest))]
+            while stack:
+                c, depth = stack.pop()
+                if not isinstance(c, praw.models.Comment):
+                    continue  # unexpanded MoreComments (replace_more removes them)
+                body = c.body or ""
+                if body not in ("[deleted]", "[removed]"):
+                    comments.append(
+                        {
+                            "id": c.id,
+                            # bare ids, like comment_id/thread_id, so links join
+                            "parent_id": _bare_id(c.parent_id),
+                            "link_id": _bare_id(c.link_id),
+                            "body": body,
+                            "permalink": f"https://reddit.com{c.permalink}",
+                            "created_utc": c.created_utc,
+                            "depth": depth,
+                        }
+                    )
+                # a removed comment's replies are still public evidence
+                if depth < self.max_reply_depth:
+                    stack.extend((r, depth + 1) for r in reversed(list(c.replies)))
             return {
                 "id": submission.id,
                 "title": submission.title,
@@ -382,8 +528,10 @@ class PrawClient:
                 "subreddit": str(submission.subreddit),
                 "comments": comments,
             }
+        except BudgetExhaustedError:
+            raise
         except Exception as e:  # noqa: BLE001
-            raise RedditAPIError(str(e)) from e
+            raise _api_error_from(e) from e
 
 
 class FakeRedditClient:
