@@ -127,9 +127,25 @@ def export_coverage(store, out_dir: str | Path) -> Path:
     return path
 
 
+NOT_REPRESENTATIVE_NOTE = (
+    "Note: this sample is not representative; see coverage.csv for what was "
+    "and was not collected."
+)
+
+
+def write_readme_note(out_dir: str | Path) -> Path:
+    """Write the representativeness note next to the CSVs."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / "README.txt"
+    path.write_text(NOT_REPRESENTATIVE_NOTE + "\n", encoding="utf-8")
+    return path
+
+
 def export_csv(store, out_dir: str | Path, keep_quotes: bool = False) -> dict[str, Path]:
-    """Export all research CSVs. Returns {name: path}."""
+    """Export all research CSVs plus the README.txt note. Returns {name: path}."""
     return {
         "evidence": export_evidence(store, out_dir, keep_quotes=keep_quotes),
         "coverage": export_coverage(store, out_dir),
+        "readme": write_readme_note(out_dir),
     }
