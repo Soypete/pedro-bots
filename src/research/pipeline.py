@@ -29,6 +29,10 @@ from research.tagger import EvidenceItem, RulesTagger, Tagger
 logger = logging.getLogger(__name__)
 
 
+class MixedModeError(RuntimeError):
+    """A live run was pointed at an offline DB, or the reverse."""
+
+
 @dataclass
 class PipelineResult:
     run_id: str
@@ -96,28 +100,53 @@ def run_pipeline(
     fixtures_dir: str | Path | None = None,
     tagger: Tagger | None = None,
 ) -> PipelineResult:
-    """Execute one full pipeline run. Idempotent: reruns upsert, never duplicate."""
+    """Execute one full pipeline run. Idempotent: reruns upsert, never duplicate.
+
+    Live and offline runs use separate default DBs and export dirs, and a DB
+    that already holds runs of the other mode is refused (MixedModeError).
+    """
     config = config or ResearchConfig.load()
     if db_path is not None:
-        config.db_path = str(db_path)
+        config.set_path("db_path", str(db_path))
     if export_dir is not None:
-        config.export_dir = str(export_dir)
+        config.set_path("export_dir", str(export_dir))
+    config.use_mode(live)
+    mode = "live" if live else "offline"
 
     store = Store(config.db_path)
+    other_modes = store.run_modes() - {mode}
+    if other_modes:
+        store.close()
+        raise MixedModeError(
+            f"{config.db_path} already holds {', '.join(sorted(other_modes))} runs; "
+            f"refusing to mix them with a {mode} run. Use the {mode} default "
+            f"({config.mode_paths[mode]['db_path']}) or another --db/--export-dir."
+        )
     run_id = store.start_run(
         {
+            "mode": mode,
             "live": live,
             "no_llm": no_llm,
             "keep_quotes": keep_quotes,
             "days": config.days,
             "max_threads": config.max_threads,
             "max_requests": config.max_requests,
+            "max_threads_per_search": config.max_threads_per_search,
+            "max_searches": config.max_searches,
+            "max_more_comments": config.max_more_comments,
+            "db_path": str(config.db_path),
         }
     )
 
     # ---- collect -----------------------------------------------------------
+    budget = Budget(config.max_requests)
     if live:
-        client = PrawClient()  # raises if credentials are missing
+        # raises if credentials are missing; meters every HTTP call on budget
+        client = PrawClient(
+            budget,
+            max_reply_depth=config.max_reply_depth,
+            max_more_comments=config.max_more_comments,
+        )
     else:
         fx = Path(fixtures_dir) if fixtures_dir else None
         if fx is None:
@@ -129,9 +158,13 @@ def run_pipeline(
             )
         client = FakeRedditClient(fx)
 
-    budget = Budget(config.max_requests)
     collector = Collector(
-        client, budget, RateLimiter(), max_reply_depth=config.max_reply_depth
+        client,
+        budget,
+        RateLimiter(),
+        max_reply_depth=config.max_reply_depth,
+        max_threads_per_search=config.max_threads_per_search,
+        max_searches=config.max_searches,
     )
     result = collector.run(
         config.subreddits,
@@ -195,7 +228,7 @@ def run_pipeline(
 
     # ---- export ---------------------------------------------------------------
     out_dir = Path(config.export_dir)
-    export_csv(store, out_dir, keep_quotes=keep_quotes)
+    export_csv(store, out_dir, keep_quotes=keep_quotes, run_id=run_id)
     store.close()
 
     return PipelineResult(
