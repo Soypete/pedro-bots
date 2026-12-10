@@ -1,0 +1,1 @@
+"""Offline tests for the HAI-1297 research pipeline (synthetic fixtures only)."""

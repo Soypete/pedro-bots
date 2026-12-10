@@ -1,0 +1,92 @@
+{
+  "queries": {
+    "my agent keeps failing|AI_Agents": [
+      {
+        "thread_id": "t100",
+        "subreddit": "AI_Agents",
+        "title": "My agent keeps failing on multi-step tasks - what worked for you?",
+        "selftext": "We are piloting an internal support agent. It handles simple lookups fine but on multi-step tasks it keeps calling the wrong tool and then retries forever.",
+        "permalink": "/r/AI_Agents/comments/t100/my_agent_keeps_failing/",
+        "created_utc": 1763683200,
+        "search_term": "my agent keeps failing",
+        "comments": [
+          {
+            "comment_id": "c101",
+            "parent_id": "t100",
+            "body": "Same here. Ours would loop on the ticket-search tool until we added a hard step limit.",
+            "permalink": "/r/AI_Agents/comments/t100/my_agent_keeps_failing/c101/",
+            "created_utc": 1763690000,
+            "depth": 1
+          },
+          {
+            "comment_id": "c102",
+            "parent_id": "c101",
+            "body": "Update from the OP: we pulled it from prod entirely after the last incident. Too risky.",
+            "permalink": "/r/AI_Agents/comments/t100/my_agent_keeps_failing/c102/",
+            "created_utc": 1763780000,
+            "depth": 2
+          }
+        ]
+      },
+      {
+        "thread_id": "t103",
+        "subreddit": "AI_Agents",
+        "title": "Saw someone say their agent sent the same alert twice - is this common?",
+        "selftext": "Retelling a thread I saw elsewhere: apparently an agent sent duplicate notifications. Just curious if others hit this.",
+        "permalink": "/r/AI_Agents/comments/t103/saw_someone_say/",
+        "created_utc": 1763800000,
+        "search_term": "sent twice",
+        "comments": [
+          {
+            "comment_id": "c104",
+            "parent_id": "t103",
+            "body": "I have not seen that personally, but dedupe on message id is cheap insurance.",
+            "permalink": "/r/AI_Agents/comments/t103/saw_someone_say/c104/",
+            "created_utc": 1763810000,
+            "depth": 1
+          }
+        ]
+      },
+      {
+        "thread_id": "t105",
+        "subreddit": "AI_Agents",
+        "title": "We built an agent observability dashboard - try it free",
+        "selftext": "Promotional post for our SaaS product that watches your agents. Free tier available.",
+        "permalink": "/r/AI_Agents/comments/t105/we_built_an_observability_dashboard/",
+        "created_utc": 1763820000,
+        "search_term": "trace",
+        "comments": []
+      }
+    ],
+    "LangSmith|LocalLLaMA": [],
+    "wrong tool|sysadmin": [
+      {
+        "thread_id": "t106",
+        "subreddit": "sysadmin",
+        "title": "Automation bot picked the wrong tool and rebooted the wrong server",
+        "selftext": "Our maintenance agent chose the wrong host from the inventory and rebooted a production box. We rolled it back to manual runbooks.",
+        "permalink": "/r/sysadmin/comments/t106/automation_bot_picked_the_wrong_tool/",
+        "created_utc": 1763900000,
+        "search_term": "wrong tool",
+        "comments": [
+          {
+            "comment_id": "c107",
+            "parent_id": "t106",
+            "body": "The scary part is it looked confident. No trace of why it chose that host.",
+            "permalink": "/r/sysadmin/comments/t106/automation_bot_picked_the_wrong_tool/c107/",
+            "created_utc": 1763910000,
+            "depth": 1
+          }
+        ]
+      }
+    ],
+    "can't roll out|n8n": "LIMIT_ERROR",
+    "human handoff|Python": []
+  },
+  "coverage_overrides": {
+    "can't roll out|n8n": {
+      "status": "incomplete",
+      "reason": "api_error: rate limit exceeded (HTTP 429) after 3 retries"
+    }
+  }
+}
