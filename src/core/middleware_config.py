@@ -13,6 +13,17 @@ from langchain_core.tools import StructuredTool
 logger = logging.getLogger(__name__)
 
 
+class _CallableExecutor:
+    """Adapt a plain ``(name, args) -> (result, success, error)`` callable to
+    the middleware ``ToolExecutor`` protocol."""
+
+    def __init__(self, fn):
+        self._fn = fn
+
+    def execute(self, tool_name: str, args: dict):
+        return self._fn(tool_name, args)
+
+
 class AllowAllPolicyEvaluator:
     """Policy evaluator that allows every tool call.
 
@@ -32,14 +43,60 @@ def _load_policy() -> AllowAllPolicyEvaluator:
     return AllowAllPolicyEvaluator()
 
 
-def build_middleware() -> tuple[MiddlewareImpl, InMemoryAuditor]:
-    """Load policy.yaml and return a configured Middleware + auditor."""
+def build_middleware(
+    executor=None,
+) -> tuple[MiddlewareImpl, InMemoryAuditor]:
+    """Load policy.yaml and return a configured Middleware + auditor.
+
+    ``executor`` is an optional callable ``(name, args) -> (result, success,
+    error)``; without one the middleware executes nothing (policy/audit only).
+    """
     auditor = InMemoryAuditor()
     policy = _load_policy()
 
-    dummy_executor = lambda name, args: (None, True, "")
-    mw = MiddlewareImpl(executor=dummy_executor, evaluator=policy, auditor=auditor)
+    if executor is None:
+        executor = lambda name, args: (None, True, "")
+    mw = MiddlewareImpl(
+        executor=_CallableExecutor(executor), evaluator=policy, auditor=auditor
+    )
     return mw, auditor
+
+
+# Tool name used when a classification LLM call is routed through middleware
+# so it shows up as its own entry in the audit trail.
+CLASSIFY_TOOL_NAME = "llm.classify"
+
+
+def build_classify_middleware(llm) -> tuple[MiddlewareImpl, InMemoryAuditor]:
+    """Middleware that routes a classification LLM call through policy + audit.
+
+    The executor invokes ``llm.invoke`` and returns the raw response content,
+    so every classification attempt is evaluated by policy and recorded in the
+    auditor before the caller parses/validates the model output. Monitor stays
+    a fixed pipeline: one tool, no agent loop.
+    """
+
+    def _executor(name: str, args: dict):
+        try:
+            response = llm.invoke(args["messages"])
+            return (str(response.content), True, "")
+        except Exception as e:  # fail closed: record the failure, let caller handle
+            logger.warning("Classification LLM call failed: %s", e)
+            return (None, False, str(e))
+
+    return build_middleware(executor=_executor)
+
+
+def classify_caller() -> CallerContext:
+    """Caller context for monitor classification calls."""
+    return CallerContext(
+        user_id="",
+        session_id="monitor",
+        role="agent",
+        source="cronjob",
+        trusted=True,
+        metadata={},
+    )
 
 
 def apply_middleware(tools: list, middleware: MiddlewareImpl) -> list:
