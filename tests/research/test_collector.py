@@ -238,3 +238,101 @@ def test_fixture_file_is_valid_json():
     assert any(isinstance(v, str) for v in data["queries"].values()), (
         "fixture must include at least one API-error query for coverage tests"
     )
+
+# ---- max_threads counts stored threads; fetch ordering ----------------------
+
+
+class _ScriptedClient:
+    """Each search returns ``per_search`` threads; ids in ``broken`` fail."""
+
+    def __init__(self, per_search=5, broken=(), retryable=False):
+        self.per_search = per_search
+        self.broken = set(broken)
+        self.retryable = retryable
+        self.calls: list[tuple[str, str]] = []
+
+    def search(self, subreddit, query, time_filter):
+        self.calls.append(("search", f"{subreddit}/{query}"))
+        return [
+            {"id": f"{subreddit}-{query}-{i}", "title": "t", "selftext": "",
+             "permalink": "/p", "created_utc": 1, "subreddit": subreddit}
+            for i in range(self.per_search)
+        ]
+
+    def get_thread(self, thread_id):
+        self.calls.append(("thread", thread_id))
+        if thread_id in self.broken:
+            raise RedditAPIError("boom", retryable=self.retryable)
+        return {"id": thread_id, "title": "t", "selftext": "", "permalink": "/p",
+                "created_utc": 1, "subreddit": "s", "comments": [{"id": "c", "created_utc": 1}]}
+
+
+def test_max_threads_counts_stored_threads_not_failed_attempts():
+    broken = {f"s-q-{i}" for i in range(3)}
+    client = _ScriptedClient(per_search=6, broken=broken)
+    result = Collector(client, Budget(100)).run(["s"], ["q"], 30, max_threads=2)
+    # three failures do not use up the cap: the two stored threads do
+    assert [t["id"] for t in result.threads] == ["s-q-3", "s-q-4"]
+    row = result.coverage[0]
+    assert row.threads_fetched == 2
+    assert "max_threads cap reached" in row.reason
+    assert "api_error" in row.reason
+
+
+def test_non_retryable_errors_are_not_retried():
+    client = _ScriptedClient(per_search=1, broken={"s-q-0"}, retryable=False)
+    budget = Budget(100)
+    Collector(client, budget, RateLimiter(max_retries=3)).run(["s"], ["q"], 30, 5)
+    assert client.calls.count(("thread", "s-q-0")) == 1
+    assert budget.used == 2  # one search + one attempt
+
+
+def test_threads_are_fetched_right_after_each_search():
+    client = _ScriptedClient(per_search=5)
+    collector = Collector(client, Budget(100), max_threads_per_search=2)
+    result = collector.run(["a", "b"], ["q1", "q2"], 30, max_threads=30)
+    assert client.calls[:4] == [
+        ("search", "a/q1"), ("thread", "a-q1-0"), ("thread", "a-q1-1"), ("search", "a/q2"),
+    ]
+    assert len(result.threads) == 8  # 4 searches x 2
+    assert all("max_threads_per_search" in r.reason for r in result.coverage)
+
+
+def test_small_budget_still_yields_threads_with_many_planned_searches():
+    """The pilot shape: 91 planned searches, 150 requests. Threads arrive early."""
+    subs = [f"s{i}" for i in range(7)]
+    queries = [f"q{i}" for i in range(13)]
+    client = _ScriptedClient(per_search=50)
+    collector = Collector(client, Budget(150), max_threads_per_search=2)
+    result = collector.run(subs, queries, 30, max_threads=30)
+    assert len(result.threads) == 30
+    assert len(result.coverage) == 91
+    assert result.requests_used <= 150
+
+
+def test_max_searches_cap_and_unsearched_pairs_get_coverage_rows():
+    client = _ScriptedClient(per_search=0)
+    result = Collector(client, Budget(100), max_searches=2).run(
+        ["a"], ["q1", "q2", "q3"], 30, 30
+    )
+    assert [c for c in client.calls if c[0] == "search"] == [("search", "a/q1"), ("search", "a/q2")]
+    last = result.coverage[2]
+    assert (last.query, last.status) == ("q3", "incomplete")
+    assert last.reason == "not searched: max_searches cap reached"
+    assert last.requests_used == 0
+
+
+def test_pairs_after_budget_exhaustion_are_listed_incomplete():
+    client = _ScriptedClient(per_search=3)
+    result = Collector(client, Budget(3)).run(["a"], ["q1", "q2", "q3"], 30, 30)
+    assert result.interrupted
+    assert [r.query for r in result.coverage] == ["q1", "q2", "q3"]
+    assert result.coverage[2].reason == "not searched: request budget exhausted"
+    # per-row attribution reconciles with the budget total
+    assert sum(r.requests_used for r in result.coverage) == result.requests_used == 3
+
+
+def test_search_is_not_sent_when_budget_is_spent():
+    client = _ScriptedClient(per_search=0)
+    Collector(client, Budget(1)).run(["a"], ["q1", "q2"], 30, 30)
+    assert client.calls == [("search", "a/q1")]
