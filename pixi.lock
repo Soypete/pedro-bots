@@ -1556,7 +1556,7 @@ packages:
 - pypi: ./
   name: pedro-bots
   version: 0.1.0
-  sha256: 2fd96a2f0bf4ebed34908f6909d1a1658064c101fa3bc1eed988f6ccaeb7c229
+  sha256: 37361174e84c402fce83ab1cedb50bfc74d2750cdb2539908809455ec48b2eed
   requires_dist:
   - langchain>=0.3
   - langgraph>=0.2
