@@ -7,6 +7,7 @@ defaults:
   max_threads_per_search: 3  # fetch attempts per search, spreads the budget
   max_searches: null         # cap on searches per run (null = no cap)
   max_more_comments: 2       # replace_more expansions per live thread (1 request each)
+  llm_timeout_seconds: 180   # per tagging call; qwen on pedrogpt can take ~60s
 
 # Live and offline (synthetic fixture) data never share a DB or export dir.
 # --db / --export-dir override these.
