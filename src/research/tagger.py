@@ -288,13 +288,13 @@ class AgentwareTagger:
 
         from haikeilabs.agentware.middleware.tool_client import AuditedToolClient
 
-        from core.kei.policy import load_policy_evaluator, service_subject
+        from core.kei.policy import load_policy_evaluator, service_principal_name
 
-        # Kei decides every tagging call (fail-closed): no evaluator given
-        # means the Kei evaluator, never AuditedToolClient's allow-all default.
+        # kei-proxy decides every tagging call (fail-closed): no evaluator given
+        # means the kei-proxy evaluator, never AuditedToolClient's allow-all default.
         if evaluator is None:
             evaluator = load_policy_evaluator()
-        self._subject = service_subject()
+        self._subject = service_principal_name()
         self._client = AuditedToolClient(source=source, evaluator=evaluator, auditor=auditor)
 
     def _call_model(self, item: EvidenceItem) -> str:

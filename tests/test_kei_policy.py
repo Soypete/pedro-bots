@@ -1,4 +1,4 @@
-"""Kei decides every pedro-bots tool call (core.kei.policy), fail-closed.
+"""kei-proxy decides every pedro-bots tool call (core.kei.policy), fail-closed.
 
 Uses fake authorize clients: no kei-proxy, no network, no credentials.
 """
@@ -12,8 +12,9 @@ from haikeilabs.agentware.middleware import Action, AuditFilter, CallerContext
 from core.kei.policy import (
     DEV_ALLOW_ALL,
     POLICY_MODE_ENV,
+    DEFAULT_SERVICE_PRINCIPAL,
+    SERVICE_PRINCIPAL_ENV,
     SOCKET_PATH_ENV,
-    SUBJECT_ENV,
     DevAllowAllEvaluator,
     KeiNotConfiguredError,
     load_policy_evaluator,
@@ -21,7 +22,7 @@ from core.kei.policy import (
 )
 
 SUBJECT = "pedro-bots-test"
-ENV = {SUBJECT_ENV: SUBJECT}
+ENV = {SERVICE_PRINCIPAL_ENV: SUBJECT}
 
 
 class FakeAuthorizeClient:
@@ -50,19 +51,55 @@ def kei_mode(monkeypatch):
     """Undo the suite's dev escape hatch for these tests."""
     monkeypatch.delenv(POLICY_MODE_ENV, raising=False)
     monkeypatch.delenv(SOCKET_PATH_ENV, raising=False)
-    monkeypatch.setenv(SUBJECT_ENV, SUBJECT)
+    monkeypatch.setenv(SERVICE_PRINCIPAL_ENV, SUBJECT)
 
 
 # --- configuration: fail closed --------------------------------------------
 
 
 def test_not_configured_refuses():
-    with pytest.raises(KeiNotConfiguredError, match=SOCKET_PATH_ENV):
-        load_policy_evaluator(env={SUBJECT_ENV: SUBJECT})
+    with pytest.raises(KeiNotConfiguredError, match=SOCKET_PATH_ENV) as exc:
+        load_policy_evaluator(env=ENV)
+    assert "kei-proxy" in str(exc.value)
 
 
-def test_missing_subject_refuses():
-    with pytest.raises(KeiNotConfiguredError, match=SUBJECT_ENV):
+def test_old_subject_env_not_required():
+    """Only the socket is required: no PEDRO_BOTS_KEI_SUBJECT / _SOURCE."""
+    ev = load_policy_evaluator(env={SOCKET_PATH_ENV: "/tmp/nope.sock"})
+    assert type(ev._client).__name__ == "KeiProxySocketAuthorizationClient"
+
+
+def test_service_principal_defaults_to_pedro_bots():
+    from haikeilabs.agentware.kei import KeiProxyServicePrincipalIdentity
+
+    ev = load_policy_evaluator(env={SOCKET_PATH_ENV: "/tmp/nope.sock"})
+    assert ev._client._identity("") == KeiProxyServicePrincipalIdentity(
+        name=DEFAULT_SERVICE_PRINCIPAL
+    )
+    caller = service_caller("t", source="pytest", env={})
+    assert caller.user_id == caller.invoking_subject == "pedro-bots"
+
+
+def test_service_principal_is_explicit_not_from_agentware_env():
+    """PEDRO_BOTS_KEI_SERVICE_PRINCIPAL wins over agentware's own variable."""
+    from haikeilabs.agentware.kei import KeiProxyServicePrincipalIdentity
+
+    ev = load_policy_evaluator(
+        env={
+            SOCKET_PATH_ENV: "/tmp/nope.sock",
+            SERVICE_PRINCIPAL_ENV: SUBJECT,
+            "KEI_SERVICE_PRINCIPAL_NAME": "someone-else",
+        }
+    )
+    # Every call runs as the principal, whatever user_id the caller carries.
+    assert ev._client._identity("any-user") == KeiProxyServicePrincipalIdentity(name=SUBJECT)
+
+
+def test_agentware_without_service_principals_refuses(monkeypatch):
+    import haikeilabs.agentware.kei as kei_pkg
+
+    monkeypatch.delattr(kei_pkg, "KeiProxyServicePrincipalIdentity")
+    with pytest.raises(KeiNotConfiguredError, match="#410"):
         load_policy_evaluator(env={SOCKET_PATH_ENV: "/tmp/nope.sock"})
 
 
@@ -78,11 +115,12 @@ def test_dev_escape_hatch_is_explicit():
 
 
 def test_configured_socket_builds_socket_client():
-    from haikeilabs.agentware.kei import KeiProxyEvaluator
+    from haikeilabs.agentware.kei import KeiProxyEvaluator, KeiProxyServicePrincipalIdentity
 
     ev = load_policy_evaluator(env={SOCKET_PATH_ENV: "/tmp/nope.sock", **ENV})
     assert isinstance(ev, KeiProxyEvaluator)
     assert type(ev._client).__name__ == "KeiProxySocketAuthorizationClient"
+    assert ev._client._identity("") == KeiProxyServicePrincipalIdentity(name=SUBJECT)
 
 
 # --- decisions ---------------------------------------------------------------

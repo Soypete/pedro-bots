@@ -26,7 +26,7 @@ class _CallableExecutor:
 
 
 def _load_policy():
-    """The policy evaluator for every tool call: Kei, fail-closed.
+    """The policy evaluator for every tool call: kei-proxy, fail-closed.
 
     Raises ``KeiNotConfiguredError`` when Kei is not configured and the
     dev escape hatch (PEDRO_BOTS_POLICY=allow-all-dev) is not set.
@@ -38,11 +38,11 @@ def build_middleware(
     executor=None,
     evaluator=None,
 ) -> tuple[MiddlewareImpl, InMemoryAuditor]:
-    """Return a Middleware (Kei policy + audit) and its auditor.
+    """Return a Middleware (kei-proxy policy + audit) and its auditor.
 
     ``executor`` is an optional callable ``(name, args) -> (result, success,
     error)``; without one the middleware executes nothing (policy/audit only).
-    ``evaluator`` defaults to the Kei evaluator from ``_load_policy``.
+    ``evaluator`` defaults to the kei-proxy evaluator from ``_load_policy``.
     """
     auditor = InMemoryAuditor()
     policy = evaluator if evaluator is not None else _load_policy()
@@ -83,7 +83,7 @@ def build_classify_middleware(
 
 
 def classify_caller() -> CallerContext:
-    """Caller context for monitor classification calls (pedro-bots' Kei subject)."""
+    """Caller context for monitor classification calls (the pedro-bots service principal)."""
     return service_caller("monitor", source="cronjob")
 
 
@@ -97,7 +97,7 @@ def govern_tools(
 
     The wrappers keep each tool's name, description and args schema. An
     allowed call runs the original tool; a denied one returns the denial
-    text to the model and never runs it. ``evaluator`` defaults to Kei.
+    text to the model and never runs it. ``evaluator`` defaults to kei-proxy.
     """
     originals = {}
     for tool in tools:
