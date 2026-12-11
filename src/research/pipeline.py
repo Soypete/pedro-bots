@@ -134,6 +134,7 @@ def run_pipeline(
             "max_threads_per_search": config.max_threads_per_search,
             "max_searches": config.max_searches,
             "max_more_comments": config.max_more_comments,
+            "llm_timeout_seconds": config.llm_timeout_seconds,
             "db_path": str(config.db_path),
         }
     )
@@ -185,7 +186,7 @@ def run_pipeline(
         else:
             from research.tagger import AgentwareTagger
 
-            tagger = AgentwareTagger(_make_backend())
+            tagger = AgentwareTagger(make_backend(config.llm_timeout_seconds))
 
     items = build_evidence_items(store)
     tags = tagger.tag(items) if items else {}
@@ -243,15 +244,28 @@ def run_pipeline(
     )
 
 
-def _make_backend():
-    """Build the live LLM backend from environment config."""
+def make_backend(timeout_seconds: float):
+    """Build the live LLM backend from environment config.
+
+    OpenAIBackend's own client times out at a fixed 60s, which a slow local
+    model exceeds; pass our own httpx client so the timeout is configurable
+    (``llm_timeout_seconds`` / ``--llm-timeout``).
+    """
     import os
 
+    import httpx
     from haikeilabs.agentware.llm.openai_backend import OpenAIBackend
 
+    if timeout_seconds <= 0:
+        raise ValueError(f"llm timeout must be positive, got {timeout_seconds}")
     base_url = os.environ.get("LLAMA_CPP_BASE_URL", "http://pedrogpt:8000/v1")
     model = os.environ.get("LLAMA_CPP_MODEL", "qwen4-35b-a3b")
-    return OpenAIBackend(model=model, base_url=base_url, api_key="")
+    return OpenAIBackend(
+        model=model,
+        base_url=base_url,
+        api_key="",
+        client=httpx.Client(timeout=timeout_seconds),
+    )
 
 
 def delete_by_reddit_id(store: Store, reddit_id: str) -> dict[str, int]:

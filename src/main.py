@@ -94,6 +94,10 @@ def cli() -> None:
     pr_run.add_argument("--db", help="DuckDB path override")
     pr_run.add_argument("--export-dir", help="CSV export directory override")
     pr_run.add_argument("--fixtures", help="Fixture directory for offline runs")
+    pr_run.add_argument(
+        "--llm-timeout", type=float,
+        help="Seconds per LLM tagging call (default: llm_timeout_seconds in config.yaml)",
+    )
 
     pr_export = research_sub.add_parser("export", help="Re-export CSVs from DuckDB")
     pr_export.add_argument("--db", help="DuckDB path override")

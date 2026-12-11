@@ -80,6 +80,8 @@ class ResearchConfig:
     max_searches: int | None = None
     # replace_more expansions per live thread; each costs one request
     max_more_comments: int = 2
+    # HTTP timeout (seconds) for each LLM tagging call
+    llm_timeout_seconds: float = 180.0
     mode_paths: dict[str, dict[str, str]] = field(
         default_factory=lambda: {m: dict(p) for m, p in MODE_PATHS.items()}
     )
@@ -111,6 +113,7 @@ class ResearchConfig:
                 "max_threads_per_search",
                 "max_searches",
                 "max_more_comments",
+                "llm_timeout_seconds",
             ):
                 if key in defaults:
                     setattr(cfg, key, defaults[key])
@@ -138,6 +141,7 @@ class ResearchConfig:
             "max_requests": ("max_requests", int),
             "max_reply_depth": ("max_reply_depth", int),
             "fixtures": ("fixtures_dir", str),
+            "llm_timeout": ("llm_timeout_seconds", float),
         }
         for attr, (target, caster) in mapping.items():
             value = getattr(args, attr, None)
