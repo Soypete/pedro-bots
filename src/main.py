@@ -109,6 +109,17 @@ def cli() -> None:
     pr_delete.add_argument("--id", required=True, help="Reddit thread or comment ID")
     pr_delete.add_argument("--db", help="DuckDB path override")
 
+    # ---- Kei -----------------------------------------------------------------
+    parser_kei = subparsers.add_parser("kei", help="Kei governance helpers")
+    kei_sub = parser_kei.add_subparsers(dest="kei_command")
+    kei_manifest = kei_sub.add_parser(
+        "manifest",
+        help="Write the kei.tool-manifest/v4 JSON for kei harness sync",
+    )
+    kei_manifest.add_argument(
+        "--out", required=True, help="Output path, or - for stdout"
+    )
+
     args = parser.parse_args()
 
     if args.command is None:
@@ -144,6 +155,21 @@ def cli() -> None:
             conn.close()
     elif args.command == "research":
         _run_research(args)
+    elif args.command == "kei":
+        _run_kei(args)
+
+
+def _run_kei(args: argparse.Namespace) -> None:
+    from core.kei.manifest import build_manifest, manifest_json, write_manifest
+
+    if args.kei_command != "manifest":
+        print("usage: python -m main kei manifest --out <path>")
+        return
+    if args.out == "-":
+        sys.stdout.write(manifest_json(build_manifest()))
+        return
+    manifest = write_manifest(args.out)
+    print(f"wrote {len(manifest['tools'])} tools to {args.out}", file=sys.stderr)
 
 
 def _run_research(args: argparse.Namespace) -> None:

@@ -616,9 +616,9 @@ _TOOL_DECLARATIONS: list[dict[str, Any]] = [
 def research_tool_specs() -> list[Any]:
     """agentware ToolSpec declarations for the four tools (Kei manifest input).
 
-    Runtime routing metadata (source/operation_class/route) is filled in by
-    the deployment that registers them; this returns name/description/
-    parameters/service only.
+    Runtime routing metadata (source/route) is filled in by the deployment
+    that registers them; this returns name/description/parameters/service/
+    operation_class.
     """
     from haikeilabs.agentware.toolspec import ToolSpec
 
@@ -628,6 +628,7 @@ def research_tool_specs() -> list[Any]:
             description=decl["description"],
             parameters=decl["parameters"],
             service=decl["service"],
+            operation_class=decl["operation_class"],
         )
         for decl in _TOOL_DECLARATIONS
     ]
