@@ -131,7 +131,10 @@ def _broken(mutate):
         (lambda m: m.update(extra=1), "unknown manifest fields"),
         (lambda m: m["tools"].append(copy.deepcopy(m["tools"][0])), "duplicate"),
         (lambda m: m["tools"][0].update(name="Bad-Name"), "invalid name"),
-        (lambda m: m["tools"][0].update(service="other"), "must start with its service"),
+        (
+            lambda m: next(t for t in m["tools"] if "." in t["name"]).update(service="other"),
+            "must start with its service",
+        ),
         (lambda m: m["tools"][0].update(source="pedro-bots"), "invalid source"),
         (lambda m: m["tools"][0].update(operation_class="execute"), "operation_class"),
         (lambda m: m["tools"][0].update(description="x" * 1025), "description"),
