@@ -1,6 +1,7 @@
 """Pipeline orchestration for the HAI-1297 research CLI.
 
 search -> traverse replies -> dedupe -> store (DuckDB) -> tag -> export CSV.
+retag: stored evidence -> tag again -> export CSV (no Reddit calls).
 
 Offline mode uses FakeRedditClient + RulesTagger (no network, no model).
 Live mode requires --live and real credentials; it is gated by an explicit
@@ -113,15 +114,7 @@ def run_pipeline(
     config.use_mode(live)
     mode = "live" if live else "offline"
 
-    store = Store(config.db_path)
-    other_modes = store.run_modes() - {mode}
-    if other_modes:
-        store.close()
-        raise MixedModeError(
-            f"{config.db_path} already holds {', '.join(sorted(other_modes))} runs; "
-            f"refusing to mix them with a {mode} run. Use the {mode} default "
-            f"({config.mode_paths[mode]['db_path']}) or another --db/--export-dir."
-        )
+    store = _open_store(config, mode)
     run_id = store.start_run(
         {
             "mode": mode,
@@ -243,6 +236,137 @@ def run_pipeline(
         interrupt_reason=result.interrupt_reason,
         export_dir=out_dir,
     )
+
+
+@dataclass
+class RetagResult:
+    run_id: str
+    candidates: int  # evidence rows selected for retagging
+    llm_tagged: int  # rows the LLM tagged this run
+    fallback: int  # rows the LLM still could not tag (rules tags written)
+    kept: int  # LLM-tagged rows left as they were because the retag failed
+    interrupted: bool
+    export_dir: Path
+
+
+def retag_evidence(
+    config: ResearchConfig | None = None,
+    *,
+    live: bool = False,
+    only_fallback: bool = True,
+    limit: int | None = None,
+    keep_quotes: bool = False,
+    db_path: str | Path | None = None,
+    export_dir: str | Path | None = None,
+    tagger: Tagger | None = None,
+) -> RetagResult:
+    """Re-tag evidence rows already in DuckDB, then re-export the CSVs.
+
+    Never touches Reddit: items are rebuilt from stored threads and comments.
+    Live mode tags with the governed LLM tagger (every call authorized by
+    kei-proxy as llm.classify, fail-closed); offline mode uses rules, like
+    ``run``. With ``only_fallback`` (the default) only rows not tagged by the
+    LLM are retagged. Each row is written as soon as it is tagged, so an
+    interrupted retag keeps its progress and a rerun picks up the rest. A
+    row the LLM tagged before is never downgraded to rules by a failed call.
+    """
+    config = config or ResearchConfig.load()
+    if db_path is not None:
+        config.set_path("db_path", str(db_path))
+    if export_dir is not None:
+        config.set_path("export_dir", str(export_dir))
+    config.use_mode(live)
+    mode = "live" if live else "offline"
+
+    if tagger is None:
+        if live:
+            from research.tagger import AgentwareTagger
+
+            # builds the kei-proxy evaluator now: misconfigured Kei fails here
+            tagger = AgentwareTagger(make_backend(config.llm_timeout_seconds))
+        else:
+            tagger = RulesTagger()
+
+    store = _open_store(config, mode)
+    run_id = store.start_run(
+        {
+            "mode": "retag",
+            "data_mode": mode,
+            "only_fallback": only_fallback,
+            "limit": limit,
+            "keep_quotes": keep_quotes,
+            "llm_timeout_seconds": config.llm_timeout_seconds,
+            "db_path": str(config.db_path),
+        }
+    )
+
+    tagged_by = store.evidence_tagged_by()
+    items = [
+        item
+        for item in build_evidence_items(store)
+        if item.incident_id in tagged_by
+        and not (only_fallback and tagged_by[item.incident_id] == "llm")
+    ]
+    if limit is not None:
+        items = items[:limit]
+
+    llm_tagged = fallback = kept = 0
+    status = "interrupted"
+    try:
+        for n, item in enumerate(items, 1):
+            tag = tagger.tag([item])[item.incident_id]
+            if tag.tagged_by != "llm" and tagged_by[item.incident_id] == "llm":
+                kept += 1
+                continue
+            store.update_evidence_tags(
+                item.incident_id,
+                {
+                    "workflow": tag.workflow,
+                    "rollout_stage": tag.rollout_stage,
+                    "symptom": tag.symptom,
+                    "operational_impact": tag.operational_impact,
+                    "workaround": tag.workaround,
+                    "topic": tag.topic,
+                    "evidence_type": tag.evidence_type,
+                    "location": tag.location,
+                    "tagged_by": tag.tagged_by,
+                },
+            )
+            if tag.tagged_by == "llm":
+                llm_tagged += 1
+            else:
+                fallback += 1
+            logger.info("retag %d/%d %s: %s", n, len(items), item.incident_id, tag.tagged_by)
+        status = "complete"
+    finally:
+        store.finish_run(run_id, 0, status)
+        out_dir = Path(config.export_dir)
+        export_csv(store, out_dir, keep_quotes=keep_quotes)
+        store.close()
+
+    return RetagResult(
+        run_id=run_id,
+        candidates=len(items),
+        llm_tagged=llm_tagged,
+        fallback=fallback,
+        kept=kept,
+        interrupted=status != "complete",
+        export_dir=out_dir,
+    )
+
+
+def _open_store(config: ResearchConfig, mode: str) -> Store:
+    """Open the store for a ``mode`` run, refusing a DB of the other mode."""
+    store = Store(config.db_path)
+    other_modes = store.run_modes() - {mode}
+    if other_modes:
+        store.close()
+        raise MixedModeError(
+            f"{config.db_path} already holds {', '.join(sorted(other_modes))} runs; "
+            f"refusing to mix them with a {mode} run. Use the {mode} default "
+            f"({config.mode_paths[mode]['db_path']}) or another --db/--export-dir."
+        )
+    return store
 
 
 def make_backend(timeout_seconds: float):
