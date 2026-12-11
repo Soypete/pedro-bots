@@ -257,6 +257,53 @@ def _extract_json(text: str) -> dict[str, Any]:
         raise TagSchemaError(f"model response is not valid JSON: {e}") from e
 
 
+_ERROR_DETAIL_MAX = 300
+_ECHO_WINDOW = 24
+
+
+def _server_error_message(response: Any) -> str:
+    """The error message an OpenAI-compatible server put in its body."""
+    try:
+        body = response.json()
+    except Exception:  # noqa: BLE001 - not JSON: use the raw text
+        return response.text or ""
+    error = body.get("error", body) if isinstance(body, dict) else body
+    if isinstance(error, dict):
+        return str(error.get("message") or error)
+    return str(error)
+
+
+def _echoes(detail: str, text: str) -> bool:
+    """True if ``detail`` repeats any _ECHO_WINDOW-char run of the input text."""
+    return any(
+        detail[i : i + _ECHO_WINDOW] in text
+        for i in range(len(detail) - _ECHO_WINDOW + 1)
+    )
+
+
+def describe_llm_error(exc: BaseException, text: str = "") -> str:
+    """A log-safe description of a failed tagging call.
+
+    For HTTP errors it includes the status and the server's error message,
+    so the log says why the server refused (e.g. a 400). The message is
+    truncated, and omitted entirely if it echoes the post text: Reddit
+    content never goes to the log.
+    """
+    import httpx
+
+    if isinstance(exc, httpx.HTTPStatusError):
+        detail = " ".join(_server_error_message(exc.response).split())[:_ERROR_DETAIL_MAX]
+        if text and _echoes(detail, text):
+            detail = "[server message omitted: it echoes the post text]"
+        return f"HTTP {exc.response.status_code}: {detail or '(empty body)'}"
+    if isinstance(exc, httpx.TimeoutException):
+        return f"timed out ({type(exc).__name__}); raise llm_timeout_seconds / --llm-timeout"
+    message = " ".join(str(exc).split())[:_ERROR_DETAIL_MAX]
+    if text and _echoes(message, text):
+        message = "[message omitted: it echoes the post text]"
+    return f"{type(exc).__name__}: {message}"
+
+
 # The Kei tool a tagging call is authorized as: it is an LLM classification
 # call, the same registered tool as the monitor's (core.kei.manifest).
 GOVERNED_TOOL_NAME = "llm.classify"
@@ -375,7 +422,7 @@ class AgentwareTagger:
                 logger.warning(
                     "LLM tagging failed for %s (%s); falling back to rules",
                     item.incident_id,
-                    e,
+                    describe_llm_error(e, item.text),
                 )
                 result = self._fallback.tag([item])[item.incident_id]
             out[item.incident_id] = result

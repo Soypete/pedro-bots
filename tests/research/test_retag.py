@@ -360,3 +360,54 @@ def test_live_retag_falls_back_on_backend_errors(tmp_path, monkeypatch, no_reddi
     result = retag_evidence(live=True, db_path=db, export_dir=tmp_path / "out")
 
     assert result.fallback == 1 and _evidence(db)["thread-t1"]["tagged_by"] == "rules"
+
+
+# ---- error diagnostics ------------------------------------------------------------
+
+
+def _http_error(status, body):
+    import httpx
+
+    request = httpx.Request("POST", "http://llm.test/v1/chat/completions")
+    response = httpx.Response(status, request=request, **body)
+    return httpx.HTTPStatusError("bad", request=request, response=response)
+
+
+def test_http_error_logs_the_server_message():
+    from research.tagger import describe_llm_error
+
+    err = _http_error(400, {"json": {"error": {"code": 400, "message": "tools: bad schema"}}})
+    assert describe_llm_error(err, "some post") == "HTTP 400: tools: bad schema"
+
+
+def test_http_error_message_is_truncated_and_never_echoes_post_text():
+    from research.tagger import describe_llm_error
+
+    long = _http_error(400, {"text": "x" * 5000})
+    assert len(describe_llm_error(long)) < 400
+    post = "Our agent rebooted the wrong server at 3am and nobody noticed"
+    echo = _http_error(400, {"json": {"error": {"message": f"cannot parse: {post}"}}})
+    described = describe_llm_error(echo, post)
+    assert "rebooted" not in described and described.startswith("HTTP 400")
+
+
+def test_timeout_is_described_as_a_timeout():
+    import httpx
+
+    from research.tagger import describe_llm_error
+
+    assert "timed out" in describe_llm_error(httpx.ReadTimeout("x"))
+
+
+def test_tagger_logs_the_400_reason_and_falls_back(caplog):
+    from research.tagger import AgentwareTagger, EvidenceItem
+
+    class Backend:
+        def complete(self, messages, tools=None):
+            raise _http_error(400, {"json": {"error": {"message": "context overflow"}}})
+
+    item = EvidenceItem(incident_id="i1", thread_id="t1", comment_id=None, text="synthetic post")
+    with caplog.at_level("WARNING"):
+        out = AgentwareTagger(Backend()).tag([item])
+    assert out["i1"].tagged_by == "rules"
+    assert "HTTP 400: context overflow" in caplog.text
