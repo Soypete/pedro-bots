@@ -47,6 +47,7 @@ social     = { cmd = "op run --env-file=.env -- python -m main agent --agent soc
 cfp        = { cmd = "op run --env-file=.env -- python -m main agent --agent cfp", env = { PYTHONPATH = "src" } }
 dry-run    = { cmd = "op run --env-file=.env -- python -m main agent --agent monitor --dry-run", env = { PYTHONPATH = "src" } }
 cfp-dry    = { cmd = "op run --env-file=.env -- python -m main agent --agent cfp --dry-run", env = { PYTHONPATH = "src" } }
+kei-manifest = { cmd = "python -m main kei manifest --out build/kei/tools.json", env = { PYTHONPATH = "src" } }
 test       = { cmd = "python -m pytest tests/ -v", env = { PYTHONPATH = "src" } }
 research-offline = { cmd = "python -m main research run --offline", env = { PYTHONPATH = "src" } }
 research-pilot   = { cmd = "op run --env-file=.env -- python -m main research run --live", env = { PYTHONPATH = "src" } }
