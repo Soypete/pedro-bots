@@ -137,7 +137,7 @@ def test_real_socket_client_unreachable_denies(tmp_path):
 def test_unregistered_tool_denied_without_asking_kei():
     client = FakeAuthorizeClient("allow")
     ev = load_policy_evaluator(env=ENV, client=client)
-    decision = ev.evaluate("get_interesting_posts", {}, _caller())
+    decision = ev.evaluate("not_a_tool", {}, _caller())
     assert decision.action == Action.DENY
     assert decision.reason_code == "tool_not_registered"
     assert client.calls == []

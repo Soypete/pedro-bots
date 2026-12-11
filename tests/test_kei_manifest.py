@@ -49,7 +49,8 @@ def test_manifest_shape():
         assert t["route"] == {
             "harness_executor": {"executor": EXECUTOR, "registration": t["name"]}
         }
-        assert t["name"].split(".", 1)[0] == t["service"]
+        if "." in t["name"]:
+            assert t["name"].split(".", 1)[0] == t["service"]
 
 
 def test_classify_and_research_tools():
@@ -70,7 +71,38 @@ def test_deepagents_builtins_come_from_agentware():
         assert classes[f"deepagents.{name}"] == "write"
     for name in ("ls", "read_file", "glob", "grep"):
         assert classes[f"deepagents.{name}"] == "read"
-    assert len(classes) == 15
+    assert len(classes) == 18
+
+
+SUGGESTION = {
+    "get_interesting_posts": ("supabase", "read"),
+    "get_trending_subreddits": ("reddit", "read"),
+    "send_discord_message": ("discord", "write"),
+}
+
+
+def test_suggestion_tools():
+    tools = {t["name"]: t for t in build_manifest()["tools"]}
+    for name, (service, op) in SUGGESTION.items():
+        assert (tools[name]["service"], tools[name]["operation_class"]) == (service, op)
+        assert tools[name]["route"]["harness_executor"]["registration"] == name
+
+
+def test_suggestion_manifest_names_match_agent_tools(monkeypatch):
+    """The manifest declares exactly the tool names the suggestion agent registers."""
+    import core.agents.suggestion as suggestion
+
+    captured = {}
+    monkeypatch.setattr(suggestion, "get_llm", lambda: object())
+    monkeypatch.setattr(
+        suggestion,
+        "create_react_agent",
+        lambda model, tools, prompt: captured.setdefault("tools", tools),
+    )
+    suggestion.build_suggestion_agent()
+    agent_names = {t.name for t in captured["tools"]}
+    assert agent_names == set(SUGGESTION)
+    assert all(ManifestRegistry().registered_action(n) for n in agent_names)
 
 
 def test_json_round_trip(tmp_path: Path):
@@ -144,7 +176,8 @@ def test_registry_maps_names_to_operation_class():
     reg = ManifestRegistry()
     assert reg.registered_action("llm.classify") == "read"
     assert reg.registered_action("research.record_evidence") == "write"
-    assert reg.registered_action("get_interesting_posts") is None
+    assert reg.registered_action("send_discord_message") == "write"
+    assert reg.registered_action("not_a_tool") is None
 
 
 def test_cli_writes_manifest(tmp_path: Path):
