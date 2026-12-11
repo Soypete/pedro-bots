@@ -94,6 +94,63 @@ pixi run monitor   # Fetch + classify + Discord digest
 pixi run suggest   # Weekly subreddit/suggestion analysis
 ```
 
+## Kei tool policy
+
+Kei decides every tool call pedro-bots makes: the monitor's `llm.classify`,
+the research tagger (also authorized as `llm.classify`) and the research
+tools (`reddit.search`, `reddit.thread`, `research.record_evidence`,
+`research.coverage`). The decision comes from agentware's `KeiProxyEvaluator`
+over the `kei-proxy serve` socket client (`src/core/kei/policy.py`). This is
+fail-closed: only an explicit allow runs a tool. A deny, an unreachable or
+timed-out kei-proxy, or a tool missing from the manifest all deny.
+
+### 1. Generate and sync the tool manifest
+
+Kei only evaluates tools a harness has registered. Generate the
+`kei.tool-manifest/v4` file, then have a Kei admin sync it for the custom
+harness:
+
+```bash
+pixi run kei-manifest                      # writes build/kei/tools.json
+# or: PYTHONPATH=src python -m main kei manifest --out <path>   (--out - for stdout)
+kei harness sync --harness custom --manifest build/kei/tools.json
+```
+
+The manifest declares `llm.classify`, the four research tools, and the ten
+Deep Agents built-ins (`deepagents.<name>`, from agentware's `BUILTIN_TOOLS`;
+they are omitted with a warning when the installed agentware lacks
+`integrations.deepagents`). Every route is `harness_executor` with executor
+`pedro-bots`, because the tools run in pedro-bots' own process. Registering a
+tool grants nothing: the group's `tool:<name>` policies do that. Re-run the
+sync whenever a tool is added, renamed or changes read/write class.
+
+### 2. Point pedro-bots at kei-proxy
+
+Run `kei-proxy serve` beside pedro-bots (same host or container, same UID)
+and set:
+
+| Variable | Description |
+|----------|-------------|
+| `KEI_RUNTIME_SOCKET_PATH` | The kei-proxy serve Unix socket. Required: without it pedro-bots refuses to run tool calls. |
+| `KEI_RUNTIME_TOKEN` | The runtime installation credential, from the secret manager. The socket client reads it from the environment. Never pass it as an argument or log it. |
+| `KEI_RUNTIME_CONTROL_PLANE_URL`, `KEI_RUNTIME_VERSION` | kei-proxy's runtime settings (gateway base URL with no `/api/v1`). |
+| `PEDRO_BOTS_KEI_SUBJECT` | The Kei subject pedro-bots acts as (the session's external id). Required. |
+| `PEDRO_BOTS_KEI_SOURCE` | The session's identity namespace (default `discord`). |
+| `PEDRO_BOTS_POLICY` | Leave unset (or `kei`). See the escape hatch below. |
+
+The agent ID is discovered from the runtime installation, so don't set an
+agent-ID variable. A configured socket that is down is a refusal. It never
+falls back to the `kei-proxy authorize` CLI.
+
+### Dev escape hatch
+
+For local development without Kei, set `PEDRO_BOTS_POLICY=allow-all-dev`.
+Every tool call is then allowed, and a warning is logged at startup. Never
+set it in a deployed environment. With Kei unconfigured and this variable
+unset, the monitor, the suggestion agent and a live LLM-tagged research run
+stop at startup with `KeiNotConfiguredError`. The unit tests set it in
+`tests/conftest.py`.
+
 ## Kubernetes Deployment
 
 ```bash

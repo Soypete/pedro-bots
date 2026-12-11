@@ -1,14 +1,15 @@
 import logging
 
 from haikeilabs.agentware.middleware import (
-    Action,
     AuditFilter,
     CallerContext,
-    Decision,
     InMemoryAuditor,
     MiddlewareImpl,
 )
 from langchain_core.tools import StructuredTool
+
+from core.kei.manifest import CLASSIFY_TOOL
+from core.kei.policy import load_policy_evaluator, service_caller
 
 logger = logging.getLogger(__name__)
 
@@ -24,35 +25,27 @@ class _CallableExecutor:
         return self._fn(tool_name, args)
 
 
-class AllowAllPolicyEvaluator:
-    """Policy evaluator that allows every tool call.
+def _load_policy():
+    """The policy evaluator for every tool call: Kei, fail-closed.
 
-    Stand-in for the old ``SimplePolicyEvaluator`` (which lived in the retired
-    pedro-agentware fork). Mirrors its behavior: an empty rule list with
-    default-allow. Swap in a real evaluator when policies are added.
+    Raises ``KeiNotConfiguredError`` when Kei is not configured and the
+    dev escape hatch (PEDRO_BOTS_POLICY=allow-all-dev) is not set.
     """
-
-    def evaluate(
-        self, tool_name: str, args: dict, caller: CallerContext
-    ) -> Decision:
-        return Decision(action=Action.ALLOW, reason="default allow")
-
-
-def _load_policy() -> AllowAllPolicyEvaluator:
-    """Load default policy - allows all tools for now."""
-    return AllowAllPolicyEvaluator()
+    return load_policy_evaluator()
 
 
 def build_middleware(
     executor=None,
+    evaluator=None,
 ) -> tuple[MiddlewareImpl, InMemoryAuditor]:
-    """Load policy.yaml and return a configured Middleware + auditor.
+    """Return a Middleware (Kei policy + audit) and its auditor.
 
     ``executor`` is an optional callable ``(name, args) -> (result, success,
     error)``; without one the middleware executes nothing (policy/audit only).
+    ``evaluator`` defaults to the Kei evaluator from ``_load_policy``.
     """
     auditor = InMemoryAuditor()
-    policy = _load_policy()
+    policy = evaluator if evaluator is not None else _load_policy()
 
     if executor is None:
         executor = lambda name, args: (None, True, "")
@@ -64,10 +57,12 @@ def build_middleware(
 
 # Tool name used when a classification LLM call is routed through middleware
 # so it shows up as its own entry in the audit trail.
-CLASSIFY_TOOL_NAME = "llm.classify"
+CLASSIFY_TOOL_NAME = CLASSIFY_TOOL["name"]
 
 
-def build_classify_middleware(llm) -> tuple[MiddlewareImpl, InMemoryAuditor]:
+def build_classify_middleware(
+    llm, evaluator=None
+) -> tuple[MiddlewareImpl, InMemoryAuditor]:
     """Middleware that routes a classification LLM call through policy + audit.
 
     The executor invokes ``llm.invoke`` and returns the raw response content,
@@ -84,55 +79,59 @@ def build_classify_middleware(llm) -> tuple[MiddlewareImpl, InMemoryAuditor]:
             logger.warning("Classification LLM call failed: %s", e)
             return (None, False, str(e))
 
-    return build_middleware(executor=_executor)
+    return build_middleware(executor=_executor, evaluator=evaluator)
 
 
 def classify_caller() -> CallerContext:
-    """Caller context for monitor classification calls."""
-    return CallerContext(
-        user_id="",
-        session_id="monitor",
-        role="agent",
-        source="cronjob",
-        trusted=True,
-        metadata={},
-    )
+    """Caller context for monitor classification calls (pedro-bots' Kei subject)."""
+    return service_caller("monitor", source="cronjob")
 
 
-def apply_middleware(tools: list, middleware: MiddlewareImpl) -> list:
-    """Wrap LangChain tools with policy enforcement, preserving their schemas."""
-    wrapped = []
+def govern_tools(
+    tools: list,
+    *,
+    evaluator=None,
+    caller: CallerContext | None = None,
+) -> tuple[list[StructuredTool], InMemoryAuditor]:
+    """Wrap LangChain tools so every call is decided by policy and audited.
+
+    The wrappers keep each tool's name, description and args schema. An
+    allowed call runs the original tool; a denied one returns the denial
+    text to the model and never runs it. ``evaluator`` defaults to Kei.
+    """
+    originals = {}
     for tool in tools:
-        wrapped.append(_wrap_one(tool, middleware))
-    return wrapped
+        if not hasattr(tool, "name"):
+            tool = StructuredTool.from_function(func=tool)
+        originals[tool.name] = tool
+
+    def _dispatch(name: str, args: dict):
+        try:
+            return (originals[name].invoke(args), True, "")
+        except Exception as e:
+            logger.warning("Tool %s failed: %s", name, e)
+            return (None, False, str(e))
+
+    mw, auditor = build_middleware(executor=_dispatch, evaluator=evaluator)
+    caller = caller or service_caller("agent", source="langchain")
+    return [_wrap_one(t, mw, caller) for t in originals.values()], auditor
 
 
-def _wrap_one(tool, middleware: MiddlewareImpl):
-    """Wrap a single LangChain tool (or plain function) through middleware."""
-    if not hasattr(tool, "name"):
-        tool = StructuredTool.from_function(func=tool)
-
+def _wrap_one(tool, middleware: MiddlewareImpl, caller: CallerContext):
+    """Wrap a single LangChain tool through middleware."""
     tool_name = tool.name
-    tool_description = tool.description
     tool_schema = getattr(tool, "args_schema", None)
 
-    default_caller = CallerContext(
-        user_id="",
-        session_id="default",
-        role="user",
-        source="cli",
-        trusted=True,
-        metadata={},
-    )
-
     def wrapped_fn(**kwargs):
-        result, success, error = middleware.execute(tool_name, kwargs, default_caller)
+        result, success, error = middleware.execute(
+            tool_name, kwargs, caller, framework="langchain"
+        )
         if not success:
             logger.warning("Middleware blocked %s: %s", tool_name, error)
             return f"Policy denied: {error}"
         return result
 
-    create_kwargs = dict(func=wrapped_fn, name=tool_name, description=tool_description)
+    create_kwargs = dict(func=wrapped_fn, name=tool_name, description=tool.description)
     if tool_schema:
         create_kwargs["args_schema"] = tool_schema
     return StructuredTool.from_function(**create_kwargs)
