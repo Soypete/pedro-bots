@@ -5,7 +5,7 @@ from langchain_core.messages import SystemMessage
 from langgraph.prebuilt import create_react_agent
 
 from core.config import get_llm
-from core.middleware_config import build_middleware, apply_middleware, log_audit_summary
+from core.middleware_config import govern_tools, log_audit_summary
 from core.tools.reddit import get_trending_subreddits
 from core.tools.supabase_tools import get_interesting_posts
 from core.tools.discord import send_discord_message
@@ -45,10 +45,10 @@ def build_suggestion_agent():
         get_trending_subreddits,
         send_discord_message,
     ]
-    mw, auditor = build_middleware()
+    governed, auditor = govern_tools(tools)
     return create_react_agent(
         model=get_llm(),
-        tools=apply_middleware(tools, mw),
+        tools=governed,
         prompt=SystemMessage(content=SUGGESTION_SYSTEM_PROMPT),
     ), auditor
 

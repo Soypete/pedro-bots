@@ -257,6 +257,11 @@ def _extract_json(text: str) -> dict[str, Any]:
         raise TagSchemaError(f"model response is not valid JSON: {e}") from e
 
 
+# The Kei tool a tagging call is authorized as: it is an LLM classification
+# call, the same registered tool as the monitor's (core.kei.manifest).
+GOVERNED_TOOL_NAME = "llm.classify"
+
+
 class AgentwareTagger:
     """LLM tagging routed through haikeilabs.agentware.
 
@@ -283,6 +288,13 @@ class AgentwareTagger:
 
         from haikeilabs.agentware.middleware.tool_client import AuditedToolClient
 
+        from core.kei.policy import load_policy_evaluator, service_subject
+
+        # Kei decides every tagging call (fail-closed): no evaluator given
+        # means the Kei evaluator, never AuditedToolClient's allow-all default.
+        if evaluator is None:
+            evaluator = load_policy_evaluator()
+        self._subject = service_subject()
         self._client = AuditedToolClient(source=source, evaluator=evaluator, auditor=auditor)
 
     def _call_model(self, item: EvidenceItem) -> str:
@@ -315,9 +327,9 @@ class AgentwareTagger:
 
         result = self._run_sync(
             self._client.Execute(
-                tool_name="tag_evidence",
+                tool_name=GOVERNED_TOOL_NAME,
                 tool_args={"text": item.text[:4000]},
-                user_id="research-pipeline",
+                user_id=self._subject,
                 channel_id=item.incident_id,
                 guild_id=None,
                 func=_complete,
