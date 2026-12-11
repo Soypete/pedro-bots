@@ -99,7 +99,9 @@ pixi run suggest   # Weekly subreddit/suggestion analysis
 Kei decides every tool call pedro-bots makes: the monitor's `llm.classify`,
 the research tagger (also authorized as `llm.classify`) and the research
 tools (`reddit.search`, `reddit.thread`, `research.record_evidence`,
-`research.coverage`). The decision comes from agentware's `KeiProxyEvaluator`
+`research.coverage`), and the suggestion agent's tools
+(`get_interesting_posts`, `get_trending_subreddits`, `send_discord_message`).
+The decision comes from agentware's `KeiProxyEvaluator`
 over the `kei-proxy serve` socket client (`src/core/kei/policy.py`). This is
 fail-closed: only an explicit allow runs a tool. A deny, an unreachable or
 timed-out kei-proxy, or a tool missing from the manifest all deny.
@@ -116,7 +118,8 @@ pixi run kei-manifest                      # writes build/kei/tools.json
 kei harness sync --harness custom --manifest build/kei/tools.json
 ```
 
-The manifest declares `llm.classify`, the four research tools, and the ten
+The manifest declares `llm.classify`, the four research tools, the three
+suggestion-agent tools, and the ten
 Deep Agents built-ins (`deepagents.<name>`, from agentware's `BUILTIN_TOOLS`;
 they are omitted with a warning when the installed agentware lacks
 `integrations.deepagents`). Every route is `harness_executor` with executor

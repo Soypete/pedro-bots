@@ -12,7 +12,7 @@ connector fields or a plan.
 
 The validation rules mirror the catalog's v4 decoder
 (kei-policy-catalog ``pkg/toolsync/manifest_v4.go``) plus pedro-bots'
-naming rules: a tool's first name segment is its service, and the
+naming rules: a dotted name's first segment is its service, and the
 ``deepagents.`` prefix is reserved for the Deep Agents built-ins.
 """
 
@@ -49,6 +49,30 @@ CLASSIFY_TOOL = {
         "only."
     ),
 }
+
+# The weekly suggestion agent's tools (core/agents/suggestion.py). Their
+# names are the plain function names the agent registers, so they carry no
+# service prefix; the service names the system each one touches.
+SUGGESTION_TOOLS = (
+    {
+        "name": "get_interesting_posts",
+        "service": "supabase",
+        "operation_class": "read",
+        "description": "Load the last N days of INTERESTING Reddit classifications from Supabase.",
+    },
+    {
+        "name": "get_trending_subreddits",
+        "service": "reddit",
+        "operation_class": "read",
+        "description": "List currently trending subreddits from the Reddit API.",
+    },
+    {
+        "name": "send_discord_message",
+        "service": "discord",
+        "operation_class": "write",
+        "description": "Post a message to the configured Discord channel.",
+    },
+)
 
 MAX_TOOLS = 256
 MAX_NAME_LEN = 128
@@ -119,6 +143,7 @@ def build_manifest() -> dict[str, Any]:
     tools = [
         _entry(**CLASSIFY_TOOL),
         *_research_entries(),
+        *(_entry(**t) for t in SUGGESTION_TOOLS),
         *_deepagents_entries(),
     ]
     manifest = {
@@ -182,7 +207,7 @@ def _validate_tool(
         or any(c.isspace() for c in service)
     ):
         raise fail("invalid service")
-    if name.split(".", 1)[0] != service:
+    if "." in name and name.split(".", 1)[0] != service:
         raise fail(f"name {name!r} must start with its service {service!r}")
     if name.startswith(DEEPAGENTS_PREFIX) and builtin_names is not None and name not in builtin_names:
         raise fail(f"{DEEPAGENTS_PREFIX} is reserved for the Deep Agents built-ins")
