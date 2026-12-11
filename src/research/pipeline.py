@@ -217,6 +217,7 @@ def run_pipeline(
                 "topic": tag.topic,
                 "evidence_type": tag.evidence_type,
                 "location": tag.location,
+                "tagged_by": tag.tagged_by,
                 "quote": None,  # paraphrases only; raw quotes gated by --keep-quotes at export
                 "run_id": run_id,
             }

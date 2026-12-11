@@ -43,3 +43,41 @@ def test_backend_client_uses_the_configured_timeout():
 def test_backend_rejects_non_positive_timeout():
     with pytest.raises(ValueError):
         make_backend(0)
+
+
+# ---- tagged_by is stored -------------------------------------------------------
+
+
+def test_store_adds_tagged_by_to_an_existing_db(tmp_path):
+    import duckdb
+
+    from research.store import SCHEMA_SQL, Store
+
+    db = tmp_path / "old.duckdb"
+    conn = duckdb.connect(str(db))
+    conn.execute(SCHEMA_SQL.replace(",\n    tagged_by TEXT", ""))
+    conn.execute(
+        "INSERT INTO evidence (incident_id, thread_id, permalink, utc_date, subreddit, "
+        "search_term, run_id, updated_at) VALUES ('thread-a', 'a', '/r/x', now(), 'x', 'q', 'r1', now())"
+    )
+    conn.close()
+
+    store = Store(db)
+    try:
+        [row] = store.all_evidence()
+        assert row["tagged_by"] is None  # pre-existing rows: tagger unknown
+    finally:
+        store.close()
+
+
+def test_run_records_which_tagger_tagged_each_row(tmp_path):
+    from research.pipeline import run_pipeline
+    from research.store import Store
+
+    run_pipeline(db_path=tmp_path / "r.duckdb", export_dir=tmp_path / "out")
+    store = Store(tmp_path / "r.duckdb")
+    try:
+        rows = store.all_evidence()
+        assert rows and {r["tagged_by"] for r in rows} == {"rules"}
+    finally:
+        store.close()
