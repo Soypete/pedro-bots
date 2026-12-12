@@ -94,6 +94,29 @@ pixi run monitor   # Fetch + classify + Discord digest
 pixi run suggest   # Weekly subreddit/suggestion analysis
 ```
 
+### Research: retag stored evidence
+
+When LLM tagging falls back to rules (timeouts, HTTP errors), re-tag the stored
+rows without fetching Reddit again:
+
+```bash
+PYTHONPATH=src python -m main research retag --live --llm-timeout 300   # live DB
+PYTHONPATH=src python -m main research retag --live --db <path> --limit 20
+```
+
+By default only rows the LLM did not tag are retagged (`--no-only-fallback` does
+every row; an LLM-tagged row is never downgraded by a failed call). Tags are
+updated in place, the run is recorded with mode `retag`, and the CSVs are
+re-exported. Every call still goes through kei-proxy as `llm.classify`. No
+Reddit credentials are needed. Each row is saved as soon as it is tagged, so
+you can rerun an interrupted retag.
+
+Each tagging call times out after `llm_timeout_seconds` in
+`src/research/config.yaml`. The default is 180, up from agentware's fixed 60s.
+`--llm-timeout` overrides it for `run` and `retag`. A failed call logs its
+HTTP status and the server's error message, truncated and never echoing post
+text.
+
 ## Kei tool policy
 
 kei-proxy decides every tool call pedro-bots makes: the monitor's `llm.classify`,

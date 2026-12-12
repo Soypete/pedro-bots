@@ -70,7 +70,8 @@ CREATE TABLE IF NOT EXISTS evidence (
     location TEXT NOT NULL DEFAULT 'unknown',
     quote TEXT,
     run_id TEXT NOT NULL,
-    updated_at TIMESTAMP NOT NULL
+    updated_at TIMESTAMP NOT NULL,
+    tagged_by TEXT
 );
 
 CREATE TABLE IF NOT EXISTS coverage (
@@ -108,6 +109,7 @@ class Store:
         self.conn = duckdb.connect(str(self.db_path))
         self.conn.execute(SCHEMA_SQL)
         self._migrate_coverage_key()
+        self._migrate_evidence_tagged_by()
 
     def _migrate_coverage_key(self) -> None:
         """Coverage used to be keyed (query, subreddit), so rows from older
@@ -123,6 +125,12 @@ class Store:
         self.conn.execute(SCHEMA_SQL)
         self.conn.execute("INSERT INTO coverage SELECT * FROM coverage_legacy")
         self.conn.execute("DROP TABLE coverage_legacy")
+
+    def _migrate_evidence_tagged_by(self) -> None:
+        """Evidence rows used to drop which tagger produced them. Add the
+        column; rows written before it stay NULL (unknown, so a retag treats
+        them as not LLM-tagged)."""
+        self.conn.execute("ALTER TABLE evidence ADD COLUMN IF NOT EXISTS tagged_by TEXT")
 
     def close(self) -> None:
         try:
@@ -141,19 +149,32 @@ class Store:
         return run_id
 
     def run_modes(self) -> set[str]:
-        """Modes ('live' / 'offline') of every run recorded in this DB."""
+        """Data modes ('live' / 'offline') of every run recorded in this DB.
+
+        A retag run (mode 'retag') counts as the data mode it worked on.
+        """
         modes = set()
         for (params_json,) in self.conn.execute("SELECT params_json FROM runs").fetchall():
             params = json.loads(params_json)
-            modes.add(params.get("mode") or ("live" if params.get("live") else "offline"))
+            modes.add(
+                params.get("data_mode")
+                or params.get("mode")
+                or ("live" if params.get("live") else "offline")
+            )
         return modes
 
     def latest_run_id(self) -> str | None:
-        """The most recently started run, or None for an empty store."""
-        row = self.conn.execute(
-            "SELECT run_id FROM runs ORDER BY started_at DESC, rowid DESC LIMIT 1"
-        ).fetchone()
-        return row[0] if row else None
+        """The most recently started collection run, or None if there is none.
+
+        Retag runs collect nothing (no coverage rows), so they are skipped.
+        """
+        rows = self.conn.execute(
+            "SELECT run_id, params_json FROM runs ORDER BY started_at DESC, rowid DESC"
+        ).fetchall()
+        for run_id, params_json in rows:
+            if json.loads(params_json).get("mode") != "retag":
+                return run_id
+        return None
 
     def run_requests_used(self, run_id: str) -> int | None:
         row = self.conn.execute(
@@ -297,8 +318,9 @@ class Store:
             INSERT INTO evidence (incident_id, thread_id, comment_id, parent_id, permalink,
                                   utc_date, subreddit, search_term, workflow, rollout_stage,
                                   symptom, operational_impact, workaround, topic,
-                                  evidence_type, location, quote, run_id, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                  evidence_type, location, quote, run_id, updated_at,
+                                  tagged_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (incident_id) DO UPDATE SET
                 thread_id = excluded.thread_id,
                 comment_id = excluded.comment_id,
@@ -317,7 +339,8 @@ class Store:
                 location = excluded.location,
                 quote = excluded.quote,
                 run_id = excluded.run_id,
-                updated_at = excluded.updated_at
+                updated_at = excluded.updated_at,
+                tagged_by = excluded.tagged_by
             """,
             [
                 row["incident_id"],
@@ -339,6 +362,38 @@ class Store:
                 row.get("quote"),
                 row.get("run_id", ""),
                 utcnow(),
+                row.get("tagged_by"),
+            ],
+        )
+
+    def evidence_tagged_by(self) -> dict[str, str | None]:
+        """incident_id -> tagged_by ('llm', 'rules', or None if unknown)."""
+        return dict(
+            self.conn.execute("SELECT incident_id, tagged_by FROM evidence").fetchall()
+        )
+
+    def update_evidence_tags(self, incident_id: str, tags: dict[str, Any]) -> None:
+        """Replace an evidence row's tags in place; every other column is kept."""
+        self.conn.execute(
+            """
+            UPDATE evidence SET
+                workflow = ?, rollout_stage = ?, symptom = ?, operational_impact = ?,
+                workaround = ?, topic = ?, evidence_type = ?, location = ?,
+                tagged_by = ?, updated_at = ?
+            WHERE incident_id = ?
+            """,
+            [
+                tags["workflow"],
+                tags["rollout_stage"],
+                tags["symptom"],
+                tags["operational_impact"],
+                tags["workaround"],
+                tags["topic"],
+                tags["evidence_type"],
+                tags["location"],
+                tags["tagged_by"],
+                utcnow(),
+                incident_id,
             ],
         )
 

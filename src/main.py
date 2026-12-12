@@ -94,6 +94,10 @@ def cli() -> None:
     pr_run.add_argument("--db", help="DuckDB path override")
     pr_run.add_argument("--export-dir", help="CSV export directory override")
     pr_run.add_argument("--fixtures", help="Fixture directory for offline runs")
+    pr_run.add_argument(
+        "--llm-timeout", type=float,
+        help="Seconds per LLM tagging call (default: llm_timeout_seconds in config.yaml)",
+    )
 
     pr_export = research_sub.add_parser("export", help="Re-export CSVs from DuckDB")
     pr_export.add_argument("--db", help="DuckDB path override")
@@ -101,6 +105,35 @@ def cli() -> None:
     pr_export.add_argument(
         "--keep-quotes", action="store_true", default=False,
         help="Include raw copied comment text (off by default)",
+    )
+
+    pr_retag = research_sub.add_parser(
+        "retag",
+        help="Re-tag stored evidence with the LLM (no Reddit calls), then re-export",
+    )
+    pr_retag.add_argument(
+        "--live", action="store_true", default=False,
+        help="Tag with the governed LLM on the live DB (default: offline, rules)",
+    )
+    pr_retag.add_argument(
+        "--offline", action="store_true", default=False,
+        help="Work on the offline (synthetic) DB with rules tagging",
+    )
+    pr_retag.add_argument("--db", help="DuckDB path override")
+    pr_retag.add_argument("--export-dir", help="CSV export directory override")
+    pr_retag.add_argument(
+        "--only-fallback", action=argparse.BooleanOptionalAction, default=True,
+        help="Retag only rows the LLM did not tag (default); "
+        "--no-only-fallback retags every row",
+    )
+    pr_retag.add_argument(
+        "--llm-timeout", type=float,
+        help="Seconds per LLM tagging call (default: llm_timeout_seconds in config.yaml)",
+    )
+    pr_retag.add_argument("--limit", type=int, help="Retag at most N rows")
+    pr_retag.add_argument(
+        "--keep-quotes", action="store_true", default=False,
+        help="Include raw copied comment text in exports (off by default)",
     )
 
     pr_delete = research_sub.add_parser(
@@ -199,6 +232,23 @@ def _run_research(args: argparse.Namespace) -> None:
         from research.exporter import NOT_REPRESENTATIVE_NOTE
 
         print(NOT_REPRESENTATIVE_NOTE)
+    elif args.research_command == "retag":
+        from research.pipeline import retag_evidence
+
+        result = retag_evidence(
+            cfg,
+            live=cfg.live and not cfg.offline,
+            only_fallback=args.only_fallback,
+            limit=args.limit,
+            keep_quotes=cfg.keep_quotes,
+        )
+        print(
+            f"retag {result.run_id}: {result.candidates} rows, "
+            f"{result.llm_tagged} tagged by the LLM, {result.fallback} still rules, "
+            f"{result.kept} LLM tags kept"
+            + (" [INTERRUPTED]" if result.interrupted else "")
+        )
+        print(f"exports in {result.export_dir}")
     elif args.research_command == "export":
         store = Store(cfg.db_path)
         paths = export_csv(store, cfg.export_dir, keep_quotes=cfg.keep_quotes)
@@ -218,7 +268,7 @@ def _run_research(args: argparse.Namespace) -> None:
             )
         store.close()
     else:
-        print("usage: python -m main research {run|export|delete} ...")
+        print("usage: python -m main research {run|retag|export|delete} ...")
 
 
 if __name__ == "__main__":
