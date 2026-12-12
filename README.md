@@ -117,13 +117,52 @@ Each tagging call times out after `llm_timeout_seconds` in
 HTTP status and the server's error message, truncated and never echoing post
 text.
 
+### Research report
+
+Write a Markdown report on the stored evidence:
+
+```bash
+PYTHONPATH=src python -m main research report --live                  # live DB
+PYTHONPATH=src python -m main research report --live --focus "runaway cost"
+PYTHONPATH=src python -m main research report --offline               # synthetic fixture DB
+```
+
+A governed Deep Agent (agentware's `create_governed_deep_agent`) plans the
+report, reads the data, can hand a theme to a subagent, and drafts in memory.
+pedro-bots then writes the draft to
+`data/research/<live|offline>/reports/<UTC timestamp>.md`. `--out-dir` and
+`--db` override the paths.
+
+- **What it reads:** only `research.summary` (counts and coverage) and
+  `research.query` (one `SELECT`, at most 200 rows). Both use a read-only DuckDB
+  connection and see tags, paraphrases and counts. Post and comment text, titles,
+  permalinks and author names are not reachable, and incidents from deleted posts
+  are left out. Reports cite `incident_id`; `evidence.csv` maps it to the
+  permalink.
+- **It never executes code.** There is no sandbox, and the agent is not given
+  `execute` or `delete`. Keep `deepagents.execute` denied in Kei as well.
+- **What it needs:** both modes call the local model (`LLAMA_CPP_BASE_URL`,
+  `LLAMA_CPP_MODEL`, default `qwen4-35b-a3b`) and kei-proxy. `--offline` only
+  selects the synthetic DB. Reddit credentials are not needed. Run
+  `research run` first, and not at the same time: DuckDB does not open a file
+  that another process is writing.
+- **Policy:** kei-proxy decides every call, the subagents' included. Allow
+  `research.summary`, `research.query`, and `deepagents.` `write_todos`, `task`,
+  `ls`, `read_file`, `write_file`, `edit_file`, `glob` and `grep`. A denied call
+  is an error the agent sees. Without `research.summary` or
+  `deepagents.write_file` there is no report, and the command says what was denied.
+
+It needs a `haikeilabs-agentware` with `integrations.deepagents` and
+`deepagents>=0.7.1,<0.8`.
+
 ## Kei tool policy
 
 kei-proxy decides every tool call pedro-bots makes: the monitor's `llm.classify`,
 the research tagger (also authorized as `llm.classify`) and the research
 tools (`reddit.search`, `reddit.thread`, `research.record_evidence`,
-`research.coverage`), and the suggestion agent's tools
-(`get_interesting_posts`, `get_trending_subreddits`, `send_discord_message`).
+`research.coverage`), the suggestion agent's tools
+(`get_interesting_posts`, `get_trending_subreddits`, `send_discord_message`),
+and everything the research report agent calls (see above).
 The decision comes from agentware's `KeiProxyEvaluator` over the local
 `kei-proxy serve` daemon's Unix socket (`src/core/kei/policy.py`). kei-proxy
 decides from the policy bundle it holds. pedro-bots never talks to the Kei
@@ -156,7 +195,8 @@ kei harness sync --harness custom --manifest build/kei/tools.json
 admin can `PUT /api/v1/runtime/tools` with the file as the body and
 `Accept: application/vnd.kei.tool-manifest.v4+json`.
 
-The manifest declares `llm.classify`, the four research tools, the three
+The manifest declares `llm.classify`, the four research tools, the report
+agent's `research.summary` and `research.query`, the three
 suggestion-agent tools, and the ten
 Deep Agents built-ins (`deepagents.<name>`, from agentware's `BUILTIN_TOOLS`;
 they are omitted with a warning when the installed agentware lacks
