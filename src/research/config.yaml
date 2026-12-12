@@ -1,0 +1,19 @@
+# HAI-1297 research pipeline defaults. CLI flags override these.
+defaults:
+  days: 30                   # date window for the pilot (last N days)
+  max_threads: 30            # pilot cap: unique threads stored; no searches after it
+  max_requests: 150          # request budget counted against every Reddit API call
+  max_reply_depth: 3         # how deep to traverse nested public replies
+  max_threads_per_search: 3  # fetch attempts per search, spreads the budget
+  max_searches: null         # cap on searches per run (null = no cap)
+  max_more_comments: 2       # replace_more expansions per live thread (1 request each)
+
+# Live and offline (synthetic fixture) data never share a DB or export dir.
+# --db / --export-dir override these.
+paths:
+  offline:
+    db_path: data/research/offline/research.duckdb
+    export_dir: data/research/offline
+  live:
+    db_path: data/research/live/research.duckdb
+    export_dir: data/research/live

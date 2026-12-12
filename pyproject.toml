@@ -48,6 +48,9 @@ cfp        = { cmd = "op run --env-file=.env -- python -m main agent --agent cfp
 dry-run    = { cmd = "op run --env-file=.env -- python -m main agent --agent monitor --dry-run", env = { PYTHONPATH = "src" } }
 cfp-dry    = { cmd = "op run --env-file=.env -- python -m main agent --agent cfp --dry-run", env = { PYTHONPATH = "src" } }
 test       = { cmd = "python -m pytest tests/ -v", env = { PYTHONPATH = "src" } }
+research-offline = { cmd = "python -m main research run --offline", env = { PYTHONPATH = "src" } }
+research-pilot   = { cmd = "op run --env-file=.env -- python -m main research run --live", env = { PYTHONPATH = "src" } }
+research-pilot-rules = { cmd = "op run --env-file=.env -- python -m main research run --live --no-llm", env = { PYTHONPATH = "src" } }
 eval       = { cmd = "op run --env-file=.env -- python scripts/eval_classification.py", env = { PYTHONPATH = "src" } }
 eval-integration = { cmd = "op run --env-file=.env -- python -m pytest tests/test_monitor_integration.py -v", env = { PYTHONPATH = "src" } }
 export     = { cmd = "op run --env-file=.env -- python scripts/export_training_data.py" }
