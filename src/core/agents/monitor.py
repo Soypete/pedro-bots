@@ -10,7 +10,13 @@ from datetime import datetime, timezone
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from core.config import get_llm
-from core.middleware_config import build_middleware, log_audit_summary
+from core.middleware_config import (
+    CLASSIFY_TOOL_NAME,
+    build_classify_middleware,
+    build_middleware,
+    classify_caller,
+    log_audit_summary,
+)
 from core.tools.reddit import search_reddit_posts, WINDOW_HOURS
 from core.tools.supabase_tools import (
     load_active_topics,
@@ -63,13 +69,44 @@ def _parse_classification(response_content: str) -> dict | None:
     return None
 
 
-def _classify_post(post: dict, max_retries: int = 3) -> dict:
+# Response-validation guardrail: the classification JSON must carry all four
+# fields or the response is rejected and retried.
+_REQUIRED_CLASSIFICATION_KEYS = frozenset(
+    {"classification", "confidence", "reason", "summary"}
+)
+
+
+def _validate_classification(result: dict) -> str | None:
+    """Validate a parsed classification dict against the required schema.
+
+    Returns an error message when the response is invalid, else None. This is
+    the response-validation guardrail for the monitor pipeline: every model
+    output must have ``classification``, ``confidence``, ``reason`` and
+    ``summary`` or it is rejected.
+    """
+    missing = _REQUIRED_CLASSIFICATION_KEYS - result.keys()
+    if missing:
+        return f"missing required fields: {sorted(missing)}"
+    return None
+
+
+def _classify_post(
+    post: dict, max_retries: int = 3, middleware=None, auditor=None
+) -> dict:
     """Call LLM to classify a single post. Returns classification dict.
 
-    Uses robust JSON extraction with automatic retry and nudge injection
-    on parse failures.
+    The LLM call is routed through agentware middleware (policy evaluation +
+    audit) when a ``middleware`` is supplied; the raw model output is then
+    validated by the response-validation guardrail above. Uses robust JSON
+    extraction with automatic retry and nudge injection on failures.
     """
     llm = get_llm()
+    if middleware is None:
+        mw, _aud = build_classify_middleware(llm)
+    else:
+        mw = middleware
+    caller = classify_caller()
+
     text = post.get("text", "")[:300]
     messages = [
         SystemMessage(content=CLASSIFY_SYSTEM_PROMPT),
@@ -80,28 +117,45 @@ def _classify_post(post: dict, max_retries: int = 3) -> dict:
 Required format: {"classification":"INTERESTING"|"NOT_INTERESTING","confidence":0.0-1.0,"reason":"one sentence","summary":"one sentence or null"}"""
 
     for attempt in range(1, max_retries + 1):
-        response = llm.invoke(messages)
-
-        result = _parse_classification(str(response.content))
-        if result is not None:
-            required_keys = {"classification", "confidence", "reason", "summary"}
-            if required_keys.issubset(result.keys()):
-                return result
-            if "classification" in result:
-                return {
-                    "classification": result.get("classification", "NOT_INTERESTING"),
-                    "confidence": result.get("confidence", 0.0),
-                    "reason": result.get("reason", ""),
-                    "summary": result.get("summary"),
-                }
-
-        if attempt < max_retries:
+        content, success, error = mw.execute(
+            CLASSIFY_TOOL_NAME,
+            {"messages": messages},
+            caller,
+            framework="langchain",
+        )
+        if not success:
             logger.warning(
-                "Classification parse failed (attempt %d/%d), injecting nudge for post %s",
+                "Classification middleware call failed (attempt %d/%d) for post %s: %s",
+                attempt,
+                max_retries,
+                post.get("post_id", "?")[:8],
+                error,
+            )
+            if attempt < max_retries:
+                messages.append(HumanMessage(content=nudge_template))
+            continue
+
+        result = _parse_classification(str(content))
+        if result is not None:
+            validation_error = _validate_classification(result)
+            if validation_error is None:
+                return result
+            logger.warning(
+                "Classification response rejected by guardrail (attempt %d/%d) for post %s: %s",
+                attempt,
+                max_retries,
+                post.get("post_id", "?")[:8],
+                validation_error,
+            )
+        else:
+            logger.warning(
+                "Classification parse failed (attempt %d/%d) for post %s",
                 attempt,
                 max_retries,
                 post.get("post_id", "?")[:8],
             )
+
+        if attempt < max_retries:
             messages.append(HumanMessage(content=nudge_template))
 
     logger.warning(
@@ -118,12 +172,15 @@ Required format: {"classification":"INTERESTING"|"NOT_INTERESTING","confidence":
 
 
 def _classify_chunk(
-    chunk: list[dict], dry_run: bool = False
+    chunk: list[dict],
+    dry_run: bool = False,
+    middleware=None,
+    auditor=None,
 ) -> list[tuple[dict, dict]]:
     """Classify all posts in a time bucket. Returns (post, classification) pairs."""
     results = []
     for post in chunk:
-        clf = _classify_post(post)
+        clf = _classify_post(post, middleware=middleware, auditor=auditor)
         if not dry_run:
             store_classification(post, clf)
         results.append((post, clf))
@@ -167,7 +224,8 @@ def run_monitor(dry_run: bool = False) -> None:
         datetime.now(timezone.utc).isoformat(),
         dry_run,
     )
-    _, auditor = build_middleware()
+    classify_llm = get_llm()
+    classify_mw, auditor = build_classify_middleware(classify_llm)
 
     # 1. Load topics and sample random subset
     all_topics = load_active_topics()
@@ -225,7 +283,9 @@ def run_monitor(dry_run: bool = False) -> None:
     interesting: list[tuple] = []
     with ThreadPoolExecutor(max_workers=len(chunks)) as executor:
         futures = {
-            executor.submit(_classify_chunk, chunk, dry_run): i
+            executor.submit(
+                _classify_chunk, chunk, dry_run, classify_mw, auditor
+            ): i
             for i, chunk in enumerate(chunks)
         }
         for future in as_completed(futures):
