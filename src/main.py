@@ -136,6 +136,24 @@ def cli() -> None:
         help="Include raw copied comment text in exports (off by default)",
     )
 
+    pr_report = research_sub.add_parser(
+        "report",
+        help="Write a Markdown report on the stored evidence with the governed agent",
+    )
+    pr_report.add_argument(
+        "--live", action="store_true", default=False, help="Report on the live DB"
+    )
+    pr_report.add_argument(
+        "--offline", action="store_true", default=False,
+        help="Report on the offline (synthetic) DB; the default. "
+        "Still needs the local model and kei-proxy",
+    )
+    pr_report.add_argument("--db", help="DuckDB path override (opened read-only)")
+    pr_report.add_argument(
+        "--out-dir", help="Report directory (default: reports/ in the mode's export dir)"
+    )
+    pr_report.add_argument("--focus", help="What the report should concentrate on")
+
     pr_delete = research_sub.add_parser(
         "delete", help="Delete a thread or comment by Reddit ID"
     )
@@ -249,6 +267,8 @@ def _run_research(args: argparse.Namespace) -> None:
             + (" [INTERRUPTED]" if result.interrupted else "")
         )
         print(f"exports in {result.export_dir}")
+    elif args.research_command == "report":
+        _run_research_report(cfg, args)
     elif args.research_command == "export":
         store = Store(cfg.db_path)
         paths = export_csv(store, cfg.export_dir, keep_quotes=cfg.keep_quotes)
@@ -268,7 +288,21 @@ def _run_research(args: argparse.Namespace) -> None:
             )
         store.close()
     else:
-        print("usage: python -m main research {run|retag|export|delete} ...")
+        print("usage: python -m main research {run|retag|report|export|delete} ...")
+
+
+def _run_research_report(cfg, args: argparse.Namespace) -> None:
+    from research import report_agent
+    from research.report_tools import ReportDataError
+
+    try:
+        result = report_agent.run_report(cfg, out_dir=args.out_dir, focus=args.focus)
+    except (report_agent.ReportError, ReportDataError) as exc:
+        raise SystemExit(f"research report: {exc}") from exc
+    print(f"report on {result.incidents} incidents, {result.tool_calls} tool calls: {result.path}")
+    if result.denied:
+        denied = ", ".join(f"{name} x{n}" for name, n in sorted(result.denied.items()))
+        print(f"denied by policy: {denied}")
 
 
 if __name__ == "__main__":
