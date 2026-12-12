@@ -25,6 +25,8 @@ RESEARCH = {
     "reddit.thread": "read",
     "research.record_evidence": "write",
     "research.coverage": "read",
+    "research.summary": "read",
+    "research.query": "read",
 }
 
 needs_deepagents = pytest.mark.skipif(
@@ -71,7 +73,7 @@ def test_deepagents_builtins_come_from_agentware():
         assert classes[f"deepagents.{name}"] == "write"
     for name in ("ls", "read_file", "glob", "grep"):
         assert classes[f"deepagents.{name}"] == "read"
-    assert len(classes) == 18
+    assert len(classes) == 20
 
 
 SUGGESTION = {

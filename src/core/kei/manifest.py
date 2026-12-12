@@ -101,10 +101,11 @@ def _entry(name: str, service: str, operation_class: str, description: str) -> d
 
 
 def _research_entries() -> list[dict[str, Any]]:
+    from research.report_tools import report_tool_specs
     from research.tools import research_tool_specs
 
     entries = []
-    for spec in research_tool_specs():
+    for spec in [*research_tool_specs(), *report_tool_specs()]:
         if not spec.service or not spec.operation_class:
             raise ManifestError(f"research tool {spec.name!r} lacks service or operation_class")
         entries.append(_entry(spec.name, spec.service, spec.operation_class, spec.description))
