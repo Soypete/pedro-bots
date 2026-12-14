@@ -13,7 +13,7 @@ wheels/
 .pixi/
 vendor/
 
-# Local PyPI wheel cache (rebuild with: pixi run build-wheel)
+# Local wheel cache (unused since agentware is installed from PyPI)
 local-packages/
 
 # Local secrets (real values — never commit)

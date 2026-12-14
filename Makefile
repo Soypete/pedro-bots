@@ -11,9 +11,8 @@ ENV_FLAGS = \
 
 .PHONY: build monitor suggest social cfp push
 
-# Rebuild middleware-py wheel then build the Podman image
+# Build the Podman image (haikeilabs-agentware comes from PyPI)
 build:
-	pixi run build-wheel
 	podman build --platform linux/amd64 -t $(IMAGE) .
 
 # Run the monitor agent locally (op injects secrets from .env)
