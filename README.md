@@ -152,8 +152,8 @@ pedro-bots then writes the draft to
   is an error the agent sees. Without `research.summary` or
   `deepagents.write_file` there is no report, and the command says what was denied.
 
-It needs a `haikeilabs-agentware` with `integrations.deepagents` and
-`deepagents>=0.7.1,<0.8`.
+It needs `haikeilabs-agentware[deepagents]` 0.21.0 or later, which pins
+`deepagents>=0.7.1,<0.8`; `pyproject.toml` already requires it.
 
 ## Kei tool policy
 
@@ -237,8 +237,8 @@ only. Then point pedro-bots at the same socket:
 
 The agent ID is discovered from the runtime installation, so don't set an
 agent-ID variable. A configured socket that is down is a refusal. It never
-falls back to the `kei-proxy authorize` CLI. pedro-bots needs a
-`haikeilabs-agentware` with service-principal sessions (PR #410); with an
+falls back to the `kei-proxy authorize` CLI. pedro-bots needs
+`haikeilabs-agentware` 0.21.0 or later for service-principal sessions; with an
 older one it stops at startup with `KeiNotConfiguredError`.
 
 ### Dev escape hatch

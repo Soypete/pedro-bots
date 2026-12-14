@@ -14,7 +14,7 @@ make suggest   # builds image + runs suggestion agent
 make push      # pushes to Zot OCI registry (IMAGE=zot.local/redditwatch:latest)
 ```
 
-Docker image is built with `local-packages/middleware_py-*.whl` vendored in. Rebuild the wheel after middleware-py changes: `pixi run build-wheel`.
+The Docker image installs `haikeilabs-agentware` from PyPI (pinned in `pyproject.toml`); nothing is vendored.
 
 ## Setup
 

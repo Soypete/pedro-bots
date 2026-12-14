@@ -42,8 +42,8 @@ Or use the Makefile (which includes the platform flag):
 make push   # runs build + push
 ```
 
-> The `middleware-py` wheel in `local-packages/` is vendored in. Rebuild it only if
-> `pedro-agentware/middleware_py` changes: `pixi run build-wheel` (requires Python 3.13).
+> `haikeilabs-agentware` is installed from PyPI at the version pinned in
+> `pyproject.toml`; no wheel is vendored.
 
 ## Deploy to Kubernetes
 
