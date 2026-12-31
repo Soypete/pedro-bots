@@ -247,3 +247,41 @@ def test_no_impossible_cases(suite_files):
                             f"not_contains '{must_not_have}' is a substring of "
                             f"contains_all '{must_have}'"
                         )
+
+
+def test_system_prompts_match_source(suite_files):
+    """Suite system prompts must match the source code."""
+    import sys
+    from pathlib import Path
+
+    # Add src to path so we can import the agents
+    repo_root = Path(__file__).parent.parent.parent
+    src_path = repo_root / "src"
+    if str(src_path) not in sys.path:
+        sys.path.insert(0, str(src_path))
+
+    # Import the system prompts from source
+    from core.agents.monitor import CLASSIFY_SYSTEM_PROMPT
+    from core.agents.suggestion import SUGGESTION_SYSTEM_PROMPT
+
+    for path in suite_files:
+        suite = load_suite(path)
+
+        if "system_prompt" not in suite:
+            continue
+
+        suite_prompt = suite["system_prompt"]
+
+        # Check monitor classification
+        if "monitor-classification" in path.name:
+            assert suite_prompt == CLASSIFY_SYSTEM_PROMPT, (
+                f"{path.name}: system_prompt does not match "
+                f"core.agents.monitor.CLASSIFY_SYSTEM_PROMPT"
+            )
+
+        # Check suggestion
+        elif "suggestion" in path.name:
+            assert suite_prompt == SUGGESTION_SYSTEM_PROMPT, (
+                f"{path.name}: system_prompt does not match "
+                f"core.agents.suggestion.SUGGESTION_SYSTEM_PROMPT"
+            )
