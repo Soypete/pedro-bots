@@ -1,0 +1,10 @@
+{{- if .Values.kei.enabled }}
+{{- range $job := list "monitor" "suggest" "social" "cfp" }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: pedro-bots-{{ $job }}
+  namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- end }}

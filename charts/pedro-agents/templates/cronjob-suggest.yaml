@@ -19,11 +19,17 @@ spec:
           labels:
             {{- include "reddit-watcher.selectorLabels" . | nindent 12 }}
             app: suggest
-          {{- if .Values.vault.enabled }}
+          {{- if or .Values.vault.enabled .Values.kei.enabled }}
           annotations:
-            {{- include "reddit-watcher.vaultAnnotations" . | nindent 12 }}
+            {{- include "reddit-watcher.vaultAnnotations" (dict "root" . "job" "suggest") | nindent 12 }}
           {{- end }}
         spec:
+          {{- if .Values.kei.enabled }}
+          serviceAccountName: pedro-bots-suggest
+          volumes:
+            - {name: kei-state, emptyDir: {}}
+            - {name: kei-socket, emptyDir: {medium: Memory}}
+          {{- end }}
           restartPolicy: OnFailure
           {{- with .Values.nodeSelector }}
           nodeSelector:
