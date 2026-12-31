@@ -26,7 +26,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 cd "$REPO_ROOT"
 
-uvx --from "haikeilabs-agentware[evals]" agentware-evals \
+uvx --from "haikeilabs-agentware[evals]==0.21.0" agentware-evals \
     --suite evals/suites \
     --profiles evals/model-profiles.yaml \
     --model-profile "$PROFILE" \
