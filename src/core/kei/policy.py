@@ -184,3 +184,24 @@ def service_caller(
         trusted=True,
         metadata={},
     )
+
+
+class JobPolicy:
+    """One evaluator and service caller per fixed-pipeline job run."""
+
+    def __init__(self, job: str):
+        self.evaluator = load_policy_evaluator()
+        self.caller = service_caller(job, source="cronjob")
+
+    def allowed(self, name: str, args: dict) -> bool:
+        decision = self.evaluator.evaluate(name, args, self.caller)
+        if decision.action == Action.ALLOW:
+            return True
+        logger.warning("Kei denied %s for %s: %s", name, self.caller.user_id, decision.reason)
+        return False
+
+    def call(self, name, function, *, denied=None, **kwargs):
+        """Return the caller's safe fallback without invoking a denied tool."""
+        if self.allowed(name, kwargs):
+            return function(**kwargs)
+        return denied
