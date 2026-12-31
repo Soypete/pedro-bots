@@ -220,3 +220,30 @@ def test_args_require_tool(suite_files):
                 assert "tool" in expect, (
                     f"{path.name}:{case['id']}: 'args' without 'tool'"
                 )
+
+
+def test_no_impossible_cases(suite_files):
+    """Cases must not have not_contains strings that are substrings of contains_all strings."""
+    for path in suite_files:
+        suite = load_suite(path)
+
+        for case in suite["cases"]:
+            if "expect" not in case:
+                continue
+            expect = case["expect"]
+            if "content" not in expect:
+                continue
+
+            content = expect["content"]
+            contains_all = content.get("contains_all", [])
+            not_contains = content.get("not_contains", [])
+
+            for must_have in contains_all:
+                for must_not_have in not_contains:
+                    # Case-insensitive check (matching the runner's behavior)
+                    if must_not_have.lower() in must_have.lower():
+                        pytest.fail(
+                            f"{path.name}:{case['id']}: impossible case — "
+                            f"not_contains '{must_not_have}' is a substring of "
+                            f"contains_all '{must_have}'"
+                        )
