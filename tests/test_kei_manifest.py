@@ -73,7 +73,7 @@ def test_deepagents_builtins_come_from_agentware():
         assert classes[f"deepagents.{name}"] == "write"
     for name in ("ls", "read_file", "glob", "grep"):
         assert classes[f"deepagents.{name}"] == "read"
-    assert len(classes) == 20
+    assert len(classes) == 20 + len(JOB_TOOLS)
 
 
 SUGGESTION = {
@@ -197,3 +197,36 @@ def test_cli_writes_manifest(tmp_path: Path):
     )
     assert proc.returncode == 0, proc.stderr
     assert json.loads(out.read_text()) == build_manifest()
+
+JOB_TOOLS = {
+    **dict.fromkeys("""
+        llm.cfp duckduckgo_search fetch_cfp_page get_recent_cfps
+        llm.voice llm.relevance llm.rewrite fetch_rss_feed fetch_youtube_channel
+        fetch_substack_feed fetch_github_user_events load_active_feeds
+        check_url_posted get_unposted_items get_recent_posted_text
+    """.split(), "read"),
+    **dict.fromkeys("""
+        store_cfp add_content_item store_relevance_score mark_item_posted
+        post_to_linkedin post_to_bluesky
+    """.split(), "write"),
+}
+
+
+def test_pipeline_calls_match_manifest():
+    import ast
+    import inspect
+    from core.agents import cfp_watch, social_poster
+
+    calls = set()
+    for module in (cfp_watch, social_poster):
+        for node in ast.walk(ast.parse(inspect.getsource(module))):
+            if isinstance(node, ast.Call) and ast.unparse(node.func) in (
+                "policy.call", "policy.allowed"
+            ):
+                if isinstance(node.args[0], ast.Constant):
+                    calls.add(node.args[0].value)
+            if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "tools":
+                calls.update(t["function"]["name"] for t in ast.literal_eval(node.value))
+    assert calls == JOB_TOOLS.keys() | {"send_discord_message"}
+    classes = _classes(build_manifest())
+    assert {name: classes[name] for name in JOB_TOOLS} == JOB_TOOLS

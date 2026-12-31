@@ -4,6 +4,7 @@ import httpx
 import os
 from datetime import datetime, timezone
 
+from core.kei.policy import JobPolicy
 from core.tools.cfp import duckduckgo_search, fetch_cfp_page
 from core.tools.discord import send_discord_message
 from core.tools.supabase_tools import store_cfp, get_recent_cfps
@@ -113,6 +114,7 @@ For each topic, search, extract event/CFP URLs, fetch details, and store them us
         {"role": "user", "content": user_message},
     ]
 
+    policy = JobPolicy("cfp")
     client = httpx.Client(base_url=base_url, timeout=900.0)
     max_iterations = 5
 
@@ -129,6 +131,9 @@ For each topic, search, extract event/CFP URLs, fetch details, and store them us
             "chat_template_kwargs": {"enable_thinking": False},
         }
 
+        if not policy.allowed("llm.cfp", payload):
+            client.close()
+            return
         response = client.post("/chat/completions", json=payload)
         response.raise_for_status()
         data = response.json()
@@ -145,20 +150,20 @@ For each topic, search, extract event/CFP URLs, fetch details, and store them us
         for tc in msg["tool_calls"]:
             fn_name = tc["function"]["name"]
             fn_args = json.loads(tc["function"]["arguments"])
-            logger.info(f"Calling tool: {fn_name} with {fn_args}")
-
+            tool = {
+                "duckduckgo_search": duckduckgo_search,
+                "fetch_cfp_page": fetch_cfp_page,
+                "store_cfp": store_cfp,
+            }.get(fn_name)
+            if fn_name == "store_cfp":
+                fn_args.setdefault("source", "duckduckgo")
             try:
-                if fn_name == "duckduckgo_search":
-                    result = duckduckgo_search.invoke(fn_args)
-                elif fn_name == "fetch_cfp_page":
-                    result = fetch_cfp_page.invoke(fn_args)
-                elif fn_name == "store_cfp":
-                    # Everything reaches us via the DuckDuckGo search tool, so record
-                    # that rather than letting the model omit it and default to "unknown".
-                    fn_args.setdefault("source", "duckduckgo")
-                    result = store_cfp.invoke(fn_args)
-                else:
+                if tool is None:
                     result = f"Unknown tool: {fn_name}"
+                elif policy.allowed(fn_name, fn_args):
+                    result = tool.invoke(fn_args)
+                else:
+                    result = f"Policy denied: {fn_name}"
             except Exception as e:
                 result = f"Error: {e}"
                 logger.error(f"Tool error: {e}")
@@ -171,12 +176,12 @@ For each topic, search, extract event/CFP URLs, fetch details, and store them us
                 }
             )
 
-    final_response = messages[-1].get("content", "")
+    final_response = messages[-1].get("content") or ""
     logger.info(f"CFP agent completed with response: {final_response[:500]}")
 
     cfps = _parse_cfp_from_text(final_response)
     try:
-        recent_cfps = get_recent_cfps(days=7)
+        recent_cfps = policy.call("get_recent_cfps", get_recent_cfps, days=7, denied=[])
     except Exception as e:
         logger.warning(f"Could not fetch recent CFPs: {e}")
         recent_cfps = []
@@ -193,7 +198,7 @@ For each topic, search, extract event/CFP URLs, fetch details, and store them us
             print(digest)
             print("--- END DRY RUN ---")
         else:
-            sent = send_discord_message(digest)
+            sent = policy.call("send_discord_message", send_discord_message, body=digest)
             if sent:
                 logger.info("CFP digest sent to Discord")
             else:
