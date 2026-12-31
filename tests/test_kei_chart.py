@@ -21,6 +21,8 @@ def test_each_job_gets_one_identity(vault):
         if doc["kind"] != "CronJob":
             continue
         pod = doc["spec"]["jobTemplate"]["spec"]["template"]
+        assert pod["spec"]["restartPolicy"] == "Never"
+        assert all("emptyDir" in volume for volume in pod["spec"]["volumes"])
         container, = pod["spec"]["containers"]
         job = container["args"][0].split()[-1]
         jobs.add(job)

@@ -30,7 +30,7 @@ spec:
             - {name: kei-state, emptyDir: {}}
             - {name: kei-socket, emptyDir: {medium: Memory}}
           {{- end }}
-          restartPolicy: OnFailure
+          restartPolicy: {{ ternary "Never" "OnFailure" .Values.kei.enabled }}
           {{- with .Values.nodeSelector }}
           nodeSelector:
             {{- toYaml . | nindent 12 }}
