@@ -5,31 +5,41 @@ metadata:
   namespace: default
 spec:
   backoffLimit: 0
+  activeDeadlineSeconds: 3600
   template:
     spec:
       # No Kubernetes API token mounted.
       automountServiceAccountToken: false
       restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
       containers:
         - name: evals
-          image: alpine/git:latest
+          image: python:3.11-slim-bookworm
           command:
-            - /bin/sh
+            - /bin/bash
             - -c
             - |
               set -eu
-              # Clone the public repo at the given ref.
-              git clone --depth 1 --branch ${GIT_REF:-main} \
-                https://github.com/Soypete/pedro-bots.git /workspace
-              cd /workspace
               
-              # Install uvx for running agentware-evals.
-              apk add --no-cache python3 py3-pip
-              pip3 install uv
+              # Install git and uv.
+              apt-get update
+              apt-get install -y --no-install-recommends git ca-certificates
+              pip install uv
+              
+              # Fetch the repo at the given ref (works with branches, tags, and commit SHAs).
+              mkdir -p /workspace
+              cd /workspace
+              git init
+              git remote add origin https://github.com/Soypete/pedro-bots.git
+              git fetch --depth 1 origin "${GIT_REF:-main}"
+              git checkout FETCH_HEAD
               
               # Run evals with the profile from the environment.
               export PEDROGPT_BASE_URL
-              ./evals/run-evals.sh ${EVAL_PROFILE:-qwen4-35b-a3b}
+              ./evals/run-evals.sh "${EVAL_PROFILE:-qwen4-35b-a3b}"
           env:
             # EVAL_PROFILE: which model profile to run (qwen4-35b-a3b or qwen3.8-27b).
             - name: EVAL_PROFILE
@@ -43,6 +53,13 @@ spec:
                 configMapKeyRef:
                   name: pedro-bots-evals-config
                   key: PEDROGPT_BASE_URL
+          resources:
+            requests:
+              memory: "2Gi"
+              cpu: "1000m"
+            limits:
+              memory: "4Gi"
+              cpu: "2000m"
           volumeMounts:
             - name: workspace
               mountPath: /workspace
