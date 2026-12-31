@@ -173,6 +173,9 @@ tool. Missing registrations, socket errors and timeouts deny the action.
 
 ### Scheduled runs
 
+**Do not deploy this image with `kei.enabled=false`.** Like `monitor` and
+`suggest`, `cfp` and `social-poster` now refuse to run without kei-proxy.
+
 `kei.enabled` defaults to false and leaves the rendered chart unchanged.
 To enable it, set `kei.enabled=true` and supply `kei.controlPlaneUrl` in
 private release values. The chart creates a Kubernetes service account for
