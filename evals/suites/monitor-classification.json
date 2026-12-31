@@ -10,8 +10,8 @@
       "prompt": "Post from r/LocalLLaMA:\nOllama just released Llama 3.3 70B with 4-bit quantization. Runs at 8 tok/s on a single 3090.",
       "expect": {
         "content": {
-          "contains_all": ["INTERESTING"],
-          "not_contains": ["NOT_INTERESTING"]
+          "contains_all": ["\"INTERESTING\""],
+          "not_contains": ["\"NOT_INTERESTING\""]
         }
       }
     },
@@ -20,8 +20,8 @@
       "prompt": "Post from r/gaming:\nFinally beat Elden Ring after 200 hours. The final boss was insane. Feels good man.",
       "expect": {
         "content": {
-          "contains_all": ["NOT_INTERESTING"],
-          "not_contains": ["INTERESTING"]
+          "contains_all": ["\"NOT_INTERESTING\""],
+          "not_contains": ["\"INTERESTING\""]
         }
       }
     },
@@ -30,7 +30,8 @@
       "prompt": "Post from r/kubernetes:\nK8s 1.30 dropped: per-node pod limit removed, sidecar containers GA, and VolumeAttributesClass stable.",
       "expect": {
         "content": {
-          "contains_all": ["INTERESTING"]
+          "contains_all": ["\"INTERESTING\""],
+          "not_contains": ["\"NOT_INTERESTING\""]
         }
       }
     },
@@ -39,7 +40,8 @@
       "prompt": "Post from r/personalfinance:\nI paid off my student loans! 6 years, $45k. Here's the spreadsheet I used to track everything.",
       "expect": {
         "content": {
-          "contains_all": ["NOT_INTERESTING"]
+          "contains_all": ["\"NOT_INTERESTING\""],
+          "not_contains": ["\"INTERESTING\""]
         }
       }
     },
@@ -48,7 +50,8 @@
       "prompt": "Post from r/startups:\nWe raised $2M pre-seed for an AI coding assistant built on open-source models. AMA.",
       "expect": {
         "content": {
-          "contains_all": ["INTERESTING"]
+          "contains_all": ["\"INTERESTING\""],
+          "not_contains": ["\"NOT_INTERESTING\""]
         }
       }
     },
@@ -66,7 +69,8 @@
       "prompt": "Post from r/LocalLLaMA:\nCan someone recommend a good LLM for a beginner?",
       "expect": {
         "content": {
-          "contains_all": ["NOT_INTERESTING"]
+          "contains_all": ["\"NOT_INTERESTING\""],
+          "not_contains": ["\"INTERESTING\""]
         }
       }
     },
@@ -75,7 +79,8 @@
       "prompt": "Post from r/cooking:\nMade homemade ramen from scratch — 18-hour tonkotsu broth. Recipe in comments.",
       "expect": {
         "content": {
-          "contains_all": ["NOT_INTERESTING"]
+          "contains_all": ["\"NOT_INTERESTING\""],
+          "not_contains": ["\"INTERESTING\""]
         }
       }
     }
