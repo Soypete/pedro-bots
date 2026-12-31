@@ -157,27 +157,45 @@ It needs `haikeilabs-agentware[deepagents]` 0.21.0 or later, which pins
 
 ## Kei tool policy
 
-kei-proxy decides every tool call pedro-bots makes: the monitor's `llm.classify`,
-the research tagger (also authorized as `llm.classify`) and the research
-tools (`reddit.search`, `reddit.thread`, `research.record_evidence`,
-`research.coverage`), the suggestion agent's tools
-(`get_interesting_posts`, `get_trending_subreddits`, `send_discord_message`),
-and everything the research report agent calls (see above).
-The decision comes from agentware's `KeiProxyEvaluator` over the local
-`kei-proxy serve` daemon's Unix socket (`src/core/kei/policy.py`). kei-proxy
-decides from the policy bundle it holds. pedro-bots never talks to the Kei
-platform itself.
+The jobs share one tool manifest in Kei workspace `async-agents`. Each has
+its own principal, group, installation and token. Agentware's
+`KeiProxyEvaluator` asks the local `kei-proxy serve` daemon over a Unix
+socket. The client opens a `kei.session/v2` session for
+`PEDRO_BOTS_KEI_SERVICE_PRINCIPAL`. Only an explicit allow runs a governed
+tool. Missing registrations, socket errors and timeouts deny the action.
 
-pedro-bots is a headless bot, so it acts as itself. It opens a
-`kei.session/v2` service-principal session (agentware's
-`KeiProxyServicePrincipalIdentity`, PR #410) for the principal named by
-`PEDRO_BOTS_KEI_SERVICE_PRINCIPAL` (default `pedro-bots`). That principal must
-exist in Kei and be bound to the runtime's agent, or kei-proxy refuses the
-session and every call is denied.
+| CronJob agent | Principal and OpenBao role | OpenBao KV v2 path |
+|---|---|---|
+| monitor | pedro-bots-monitor | secret/apps/kei/pedro-bots-monitor |
+| suggest | pedro-bots-suggest | secret/apps/kei/pedro-bots-suggest |
+| social-poster | pedro-bots-social | secret/apps/kei/pedro-bots-social |
+| cfp | pedro-bots-cfp | secret/apps/kei/pedro-bots-cfp |
 
-This is fail-closed: only an explicit allow runs a tool. A deny, an unset or
-unreachable kei-proxy socket, a timeout, or a tool missing from the manifest
-all deny.
+### Scheduled runs
+
+`kei.enabled` defaults to false and leaves the rendered chart unchanged.
+To enable it, set `kei.enabled=true` and supply `kei.controlPlaneUrl` in
+private release values. The chart creates a Kubernetes service account for
+each job. Bind the matching OpenBao role to that account and namespace,
+granting access only to its own runtime path and any required application
+secrets. The injector reads `kei_runtime_token` through the KV v2
+`secret/data/...` API before startup. Keep runtime credentials out of
+shared Secrets. `vault.enabled` independently controls application secrets.
+
+All four installations are **ephemeral**. Mark each new CronJob installation
+with `--ephemeral` as well. The Linux amd64 image pins kei-proxy 0.24.0 by
+SHA-256. Inside the job container the supervisor starts the daemon and waits
+for `/readyz` on its Unix socket before starting the job. A daemon failure
+stops the job. When the job exits, the supervisor sends SIGTERM, waits up to
+20 seconds for audit flushing and returns the job status. No sidecar or
+heartbeat survives the run. State and socket use separate per-pod
+`emptyDir` volumes. Retries start fresh pods and inherit no runtime state.
+
+The monitor authorizes `llm.classify`. Suggestion authorizes its three
+registered tools. CFP and social-poster authorize each fetch, model call,
+database operation and publication, including Discord summaries. A denied
+publication is logged and skipped. Social items are marked posted only
+after at least one publication succeeds.
 
 ### 1. Generate and sync the tool manifest
 
@@ -197,7 +215,7 @@ admin can `PUT /api/v1/runtime/tools` with the file as the body and
 
 The manifest declares `llm.classify`, the four research tools, the report
 agent's `research.summary` and `research.query`, the three
-suggestion-agent tools, and the ten
+suggestion-agent tools, the CFP and social tools in `src/core/kei/manifest.py`, and the ten
 Deep Agents built-ins (`deepagents.<name>`, from agentware's `BUILTIN_TOOLS`;
 they are omitted with a warning when the installed agentware lacks
 `integrations.deepagents`). Every route is `harness_executor` with executor
@@ -205,7 +223,11 @@ they are omitted with a warning when the installed agentware lacks
 tool grants nothing: the `tool:<name>` policies do that. Re-run the
 sync whenever a tool is added, renamed or changes read/write class.
 
-### 2. Run kei-proxy for pedro-bots
+### 2. Run research locally
+
+Research runs by hand as `pedro-bots-research`. Its installation is **not
+ephemeral**. Use its own token and export the principal in the research
+process as well as pointing it at the same socket.
 
 Run `kei-proxy serve` beside pedro-bots (same host or container, same UID).
 Give it its own state directory and socket, so it doesn't share them with
@@ -215,7 +237,8 @@ another kei-proxy already uses that one. Take the runtime token from
 1Password through `op run`, so it never lands in a file or a shell history:
 
 ```bash
-export KEI_RUNTIME_STATE_DIR="$HOME/.local/state/kei-proxy/pedro-bots"
+export PEDRO_BOTS_KEI_SERVICE_PRINCIPAL=pedro-bots-research
+export KEI_RUNTIME_STATE_DIR="$HOME/.local/state/kei-proxy/pedro-bots-research"
 export KEI_RUNTIME_SOCKET_PATH="$KEI_RUNTIME_STATE_DIR/runtime.sock"
 export KEI_PROXY_LISTEN_ADDR=127.0.0.1:8095     # any free local port
 export KEI_RUNTIME_CONTROL_PLANE_URL=<Kei gateway URL, no /api/v1>
@@ -246,7 +269,7 @@ older one it stops at startup with `KeiNotConfiguredError`.
 For local development without kei-proxy, set `PEDRO_BOTS_POLICY=allow-all-dev`.
 Every tool call is then allowed, and a warning is logged at startup. Never
 set it in a deployed environment. With kei-proxy unconfigured and this variable
-unset, the monitor, the suggestion agent and a live LLM-tagged research run
+unset, the four jobs and a live LLM-tagged research run
 stop at startup with `KeiNotConfiguredError`. The unit tests set it in
 `tests/conftest.py`.
 
