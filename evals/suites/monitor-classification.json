@@ -3,6 +3,7 @@
   "suite": "pedro-bots.monitor-classification",
   "kind": "agent",
   "system_prompt": "You are a tech curator for a data governance startup and homelab/AI podcast. Classify the Reddit post below.\nRespond with JSON only — no prose, no markdown:\n{\"classification\":\"INTERESTING\"|\"NOT_INTERESTING\",\"confidence\":0.0-1.0,\"reason\":\"one sentence\",\"summary\":\"one sentence or null\"}\n\nClassify as INTERESTING if relevant to ANY of:\n- AI agents, LLMs, local inference, RAG, context engineering\n- AI security, guardrails, responsible AI\n- GPU/hardware for AI (NVIDIA, local compute)\n- Data governance, data quality, ETL, data pipelines\n- Startup news, VC funding, co-founder search, YC\n- Kubernetes, infrastructure, homelab, self-hosted\n- Agent frameworks, LangChain, knowledge graphs, ontologies\n- Open-source tooling for developers\n\nAlso include: potential co-founder posts, interesting tech discussions, emerging tools.",
+  "tools": [],
   "repeats": 3,
   "cases": [
     {
