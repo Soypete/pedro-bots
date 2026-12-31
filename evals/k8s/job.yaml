@@ -1,0 +1,51 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: pedro-bots-evals
+  namespace: default
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      # No Kubernetes API token mounted.
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      containers:
+        - name: evals
+          image: alpine/git:latest
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              # Clone the public repo at the given ref.
+              git clone --depth 1 --branch ${GIT_REF:-main} \
+                https://github.com/Soypete/pedro-bots.git /workspace
+              cd /workspace
+              
+              # Install uvx for running agentware-evals.
+              apk add --no-cache python3 py3-pip
+              pip3 install uv
+              
+              # Run evals with the profile from the environment.
+              export PEDROGPT_BASE_URL
+              ./evals/run-evals.sh ${EVAL_PROFILE:-qwen4-35b-a3b}
+          env:
+            # EVAL_PROFILE: which model profile to run (qwen4-35b-a3b or qwen3.8-27b).
+            - name: EVAL_PROFILE
+              value: "qwen4-35b-a3b"
+            # GIT_REF: the git ref to check out (branch, tag, or commit SHA).
+            - name: GIT_REF
+              value: "main"
+            # PEDROGPT_BASE_URL comes from a ConfigMap, never written here.
+            - name: PEDROGPT_BASE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: pedro-bots-evals-config
+                  key: PEDROGPT_BASE_URL
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+      volumes:
+        - name: workspace
+          emptyDir: {}
