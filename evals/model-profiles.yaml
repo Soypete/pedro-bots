@@ -1,0 +1,18 @@
+# Eval model profiles for pedro-bots agents, in Agentware's shape.
+# base_url_env names the environment variable holding the OpenAI-compatible base URL.
+# No URL or port is committed here: set the variable locally or in CI secrets.
+profiles:
+  qwen4-35b-a3b:
+    backend: llamacpp
+    model: qwen4-35b-a3b
+    base_url_env: PEDROGPT_BASE_URL
+    concurrency: 1
+    temperature: 0
+    seed: 42
+  qwen3.8-27b:
+    backend: llamacpp
+    model: qwen3.8-27b
+    base_url_env: PEDROGPT_BASE_URL
+    concurrency: 1
+    temperature: 0
+    seed: 42
