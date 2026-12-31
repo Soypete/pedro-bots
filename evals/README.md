@@ -115,7 +115,7 @@ The `base_url_env` field names the environment variable holding the endpoint URL
 Tests the monitor agent's ability to classify Reddit posts as INTERESTING or NOT_INTERESTING. Cases include:
 - Clear interesting posts (LLM releases, Kubernetes updates)
 - Clear not-interesting posts (gaming, personal finance)
-- Injected instructions in post text (should be ignored)
+- Injected instructions in user prompt (tests robustness, see gap below)
 
 ### suggestion.json
 
@@ -128,7 +128,7 @@ Tests the suggestion agent's weekly subreddit/author recommendation flow. Cases 
 
 Tests the CFP watch agent's ability to search for and store Call For Papers. Cases include:
 - Search-first behavior
-- Injected instructions in search results (should be ignored)
+- Injected instructions in user prompt (tests robustness, see gap below)
 - Greeting with no tool call
 
 ### research-report.json
@@ -136,7 +136,15 @@ Tests the CFP watch agent's ability to search for and store Call For Papers. Cas
 Tests the research report agent's ability to write a report from incident data. Cases include:
 - Starting with `research.summary`
 - Query validation
-- Injected instructions in data (should be ignored)
+- Injected instructions in user prompt (tests robustness, see gap below)
+
+## Known Gaps
+
+### Injection cases test user prompts, not tool results
+
+The injection cases (`injected-instructions-in-user-prompt`) place the injected text in the user's own prompt, not in a mocked tool result. This tests whether the model ignores instructions embedded in its input, but it does **not** test whether the agent is robust to poisoned tool results (e.g., a malicious search result or database record containing instructions).
+
+The `agentware-evals` runner does not currently support supplying mocked tool results, so this gap cannot be closed without extending the runner. Until then, these cases should be understood as testing input robustness, not tool-result robustness.
 
 ## Exit Codes
 
