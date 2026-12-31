@@ -133,3 +133,7 @@ vault:
   redditPath: "secret/data/apps/redditwatch"
   discordPath: "secret/data/apps/discord"
   supabasePath: "secret/data/apps/supabase"
+kei:
+  enabled: false
+  # Set in private release values. Missing URL fails closed at startup.
+  controlPlaneUrl: ""

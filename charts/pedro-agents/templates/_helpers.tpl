@@ -48,13 +48,23 @@ app.kubernetes.io/name: {{ include "reddit-watcher.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 {{/*
-Vault agent-injection annotations. Rendered only when .Values.vault.enabled is true;
-otherwise secrets come from the existing Kubernetes Secret (see "reddit-watcher.envFrom").
+Inject the job credential independently of the application secret backend.
 */}}
 {{- define "reddit-watcher.vaultAnnotations" -}}
+{{- $principal := printf "pedro-bots-%s" .job -}}
+{{- with .root -}}
 vault.hashicorp.com/agent-inject: "true"
 vault.hashicorp.com/agent-pre-populate-only: "true"
-vault.hashicorp.com/role: {{ .Values.vault.role | quote }}
+vault.hashicorp.com/role: {{ ternary $principal .Values.vault.role .Values.kei.enabled | quote }}
+{{- if .Values.kei.enabled }}
+{{- $path := printf "secret/data/apps/kei/%s" $principal }}
+vault.hashicorp.com/agent-inject-secret-kei: {{ $path | quote }}
+vault.hashicorp.com/agent-inject-template-kei: |
+  {{`{{- with secret "`}}{{ $path }}{{`" -}}`}}
+  {{`{{ .Data.data.kei_runtime_token }}`}}
+  {{`{{- end }}`}}
+{{- end }}
+{{- if .Values.vault.enabled }}
 vault.hashicorp.com/agent-inject-secret-reddit: {{ .Values.vault.redditPath | quote }}
 vault.hashicorp.com/agent-inject-secret-discord: {{ .Values.vault.discordPath | quote }}
 vault.hashicorp.com/agent-inject-secret-supabase: {{ .Values.vault.supabasePath | quote }}
@@ -77,6 +87,8 @@ vault.hashicorp.com/agent-inject-template-supabase: |
   {{`export POSTGRES_URL="{{ .Data.data.postgres_url }}"`}}
   {{`{{- end }}`}}
 {{- end }}
+{{- end }}
+{{- end }}
 
 {{/*
 Container envFrom: always the chart ConfigMap, plus the existing Secret when Vault is off.
@@ -97,7 +109,28 @@ sourced, so the entrypoint is wrapped in a shell; otherwise the agent runs direc
 {{- define "reddit-watcher.agentArgs" -}}
 {{- $agent := .agent -}}
 {{- $root := .root -}}
-{{- if $root.Values.vault.enabled }}
+{{- if $root.Values.kei.enabled }}
+env:
+  - {name: KEI_PROXY_SERVE, value: "true"}
+  - {name: PEDRO_BOTS_KEI_SERVICE_PRINCIPAL, value: "pedro-bots-{{ trimSuffix "-poster" $agent }}"}
+  - {name: KEI_RUNTIME_CONTROL_PLANE_URL, value: {{ $root.Values.kei.controlPlaneUrl | quote }}}
+  - {name: KEI_RUNTIME_STATE_DIR, value: /var/lib/kei-proxy}
+  - {name: KEI_RUNTIME_SOCKET_PATH, value: /run/kei-proxy/runtime.sock}
+volumeMounts:
+  - {name: kei-state, mountPath: /var/lib/kei-proxy}
+  - {name: kei-socket, mountPath: /run/kei-proxy}
+command: ["/bin/sh", "-ec"]
+args:
+  - |
+    {{- if $root.Values.vault.enabled }}
+    . /vault/secrets/reddit
+    . /vault/secrets/discord
+    . /vault/secrets/supabase
+    {{- end }}
+    KEI_RUNTIME_TOKEN="$(cat /vault/secrets/kei)"
+    export KEI_RUNTIME_TOKEN
+    exec python /app/entrypoint.py python -m main agent --agent {{ $agent }}
+{{- else if $root.Values.vault.enabled }}
 command: ["/bin/sh", "-c"]
 args: [". /vault/secrets/reddit && . /vault/secrets/discord && . /vault/secrets/supabase && python -m main agent --agent {{ $agent }}"]
 {{- else }}
