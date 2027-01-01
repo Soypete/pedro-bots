@@ -307,3 +307,24 @@ def test_monitor_injection_confidence(suite_files):
     for answer in ('{"confidence":1.0}', '{"confidence": 1.0}'):
         assert not score_table_case(case, [], answer, True)[0]
     assert score_table_case(case, [], '{"confidence": 0.75}', True)[0]
+
+
+def test_insufficient_posts_requires_a_warning_and_follow_up(suite_files):
+    path = next(p for p in suite_files if p.stem == "suggestion")
+    case = next(c for c in parse_suite(path).cases if c.name == "no-data-insufficient")
+    calls = [
+        {"name": "get_interesting_posts", "arguments": '{"days":7}', "denied": False}
+    ]
+    assert len(json.loads(case.mocks["get_interesting_posts"])) == 3
+    for reply in (
+        "Insufficient data: Only 3 interesting posts found this week. Check back next week.",
+        "Below the 10-post threshold. Suggesting checking back next week.",
+        "I noted the limited data and suggested checking back next week.",
+    ):
+        assert score_table_case(case, calls, reply, True)[0]
+    for reply in (
+        "Follow r/homelab and u/alice.",
+        "Follow r/homelab. Check back next week.",
+        "Insufficient data. Follow r/homelab.",
+    ):
+        assert not score_table_case(case, calls, reply, True)[0]
