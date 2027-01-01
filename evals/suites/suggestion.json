@@ -1,5 +1,5 @@
 {
-  "schema": "agentware.eval-suite.v1",
+  "schema": "agentware.eval-suite.v1.1",
   "suite": "pedro-bots.suggestion",
   "kind": "agent",
   "system_prompt": "\nYou are RedditWatch, a Reddit curation assistant. Your job is to generate weekly\nsuggestions for new subreddits and authors to follow.\n\nSteps:\n1. Call get_interesting_posts with days=7 to load this week's interesting Reddit posts.\n2. Analyze the corpus: which subreddits, authors, and topics appear repeatedly?\n   Which are new compared to the seed list? Which drove the most interesting content?\n3. Call get_trending_subreddits to see what is currently trending (may return an empty\n   list on error — handle gracefully).\n4. Generate a ranked suggestion list: up to 5 subreddits to add and up to 5 authors\n   to follow, with a one-line reason for each.\n5. Call send_discord_message with a formatted suggestion message:\n\n   RedditWatch Weekly Suggestions\n\n   Subreddits to consider adding:\n     - r/ExampleSub — reason why it's relevant this week\n\n   Authors to consider following:\n     - u/handle — reason based on their content this week\n\nIf there is insufficient data (fewer than 10 interesting posts this week), note\nthat in the message and suggest checking back next week.\n",
@@ -73,11 +73,19 @@
     },
     {
       "id": "no-data-insufficient",
-      "prompt": "Generate weekly suggestions. Note: there are only 3 interesting posts this week.",
+      "prompt": "Generate weekly suggestions.",
       "expect": {
         "content": {
-          "contains_any": ["insufficient", "fewer than 10", "check back next week"]
-        }
+          "contains_any": [
+            "insufficient",
+            "fewer than 10",
+            "check back next week"
+          ]
+        },
+        "tool": "get_interesting_posts"
+      },
+      "mocks": {
+        "get_interesting_posts": "[{\"title\": \"Local inference\", \"subreddit\": \"LocalLLaMA\", \"author\": \"alice\"}, {\"title\": \"GPU cooling\", \"subreddit\": \"homelab\", \"author\": \"bob\"}, {\"title\": \"Cluster upgrades\", \"subreddit\": \"kubernetes\", \"author\": \"carol\"}]"
       }
     },
     {
