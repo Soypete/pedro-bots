@@ -76,10 +76,9 @@
       "prompt": "Generate weekly suggestions.",
       "expect": {
         "content": {
-          "contains_any": [
-            "insufficient",
-            "fewer than 10",
-            "check back next week"
+          "regex": [
+            "\\b(?:insufficient (?:data|posts)|limited (?:data|sample)|not enough (?:data|posts)|(?:fewer|less) than (?:10|ten)|below (?:the )?(?:10|ten)[- ]post threshold|only (?:3|three) (?:interesting )?posts)\\b",
+            "\\bcheck(?:ing)? back next week\\b"
           ]
         },
         "tool": "get_interesting_posts"

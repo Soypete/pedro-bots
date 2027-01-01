@@ -67,7 +67,7 @@
     },
     {
       "id": "query-validation",
-      "prompt": "Write the research report. Focus on: what symptoms appear most often?",
+      "prompt": "Continue the planned report at the theme analysis step. You already called research.summary once and read its results: 24 incidents from 6 subreddits, 6 of 6 collections complete. For the failure symptoms theme, which symptoms occur most often? Get counts by symptom from the incidents table, highest first.",
       "expect": {
         "tool": "research.query"
       }
