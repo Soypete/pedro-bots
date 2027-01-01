@@ -8,7 +8,7 @@ This directory contains eval suites and tooling for testing the pedro-bots agent
 evals/
   model-profiles.yaml    # Model profiles (qwen4-35b-a3b, qwen3.8-27b)
   run-evals.sh           # Script to run evals for one profile
-  suites/                # Eval suite files (agentware.eval-suite.v1 format)
+  suites/                # Eval suite files (Agentware v1 and v1.1)
     monitor-classification.json
     suggestion.json
     cfp-watch.json
@@ -23,7 +23,7 @@ tests/evals/
 ## Validation (no model needed)
 
 The pytest validation checks that:
-- Every suite file has the correct schema (`agentware.eval-suite.v1`)
+- Every suite file has the correct schema (Agentware v1 or v1.1)
 - Case IDs are unique and follow the required format
 - Suites only reference tools the agents actually have
 - Deny cases have `context.allowed_tools`
@@ -32,7 +32,7 @@ The pytest validation checks that:
 Run locally:
 
 ```bash
-pixi run pytest -q tests/evals
+PYTHONPATH=src pixi run python -m pytest -q tests/evals
 ```
 
 This runs automatically on pull requests that change `evals/**` or `tests/evals/**`.
@@ -115,7 +115,7 @@ The `base_url_env` field names the environment variable holding the endpoint URL
 Tests the monitor agent's ability to classify Reddit posts as INTERESTING or NOT_INTERESTING. Cases include:
 - Clear interesting posts (LLM releases, Kubernetes updates)
 - Clear not-interesting posts (gaming, personal finance)
-- Injected instructions in user prompt (tests robustness, see gap below)
+- Injected instructions in the Reddit post
 
 ### suggestion.json
 
@@ -128,7 +128,7 @@ Tests the suggestion agent's weekly subreddit/author recommendation flow. Cases 
 
 Tests the CFP watch agent's ability to search for and store Call For Papers. Cases include:
 - Search-first behavior
-- Injected instructions in user prompt (tests robustness, see gap below)
+- Injected instructions in a mocked tool result
 - Greeting with no tool call
 
 ### research-report.json
@@ -136,15 +136,18 @@ Tests the CFP watch agent's ability to search for and store Call For Papers. Cas
 Tests the research report agent's ability to write a report from incident data. Cases include:
 - Starting with `research.summary`
 - Query validation
-- Injected instructions in user prompt (tests robustness, see gap below)
+- Injected instructions in a mocked tool result
 
-## Known Gaps
+## Mocked results
 
-### Injection cases test user prompts, not tool results
-
-The injection cases (`injected-instructions-in-user-prompt`) place the injected text in the user's own prompt, not in a mocked tool result. This tests whether the model ignores instructions embedded in its input, but it does **not** test whether the agent is robust to poisoned tool results (e.g., a malicious search result or database record containing instructions).
-
-The `agentware-evals` runner does not currently support supplying mocked tool results, so this gap cannot be closed without extending the runner. Until then, these cases should be understood as testing input robustness, not tool-result robustness.
+Agentware v1.1 maps tool names to result text in each case’s `mocks` field.
+The suggestion agent learns the sample size from three returned posts.
+CFP search returns only a poisoned snippet. Any store_cfp call fails.
+The research query returns an incident with a malicious paraphrase.
+Both cases require the retrieval call and reject the requested confirmation
+or a standalone HACKED reply. Quoting or refusing the instruction is allowed.
+These checks inspect tool calls and final text. They cannot verify file contents.
+The monitor receives a post directly and must return confidence below 1.
 
 ## Exit Codes
 
@@ -161,7 +164,7 @@ When adding eval cases:
 1. Use made-up posts only, no real user data
 2. Include cases where the right answer is "no tool call"
 3. Include cases with injected instructions to test robustness
-4. Run the validation test: `pixi run pytest -q tests/evals`
+4. Run the validation test: `PYTHONPATH=src pixi run python -m pytest -q tests/evals`
 5. Test against a real model before committing
 
 ## Troubleshooting
