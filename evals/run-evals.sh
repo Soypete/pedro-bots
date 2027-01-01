@@ -14,13 +14,6 @@ fi
 PROFILE="$1"
 shift
 
-if [[ -z "${PEDROGPT_BASE_URL:-}" ]]; then
-    echo "Error: PEDROGPT_BASE_URL is not set" >&2
-    echo "Set it to your OpenAI-compatible /v1 URL, e.g.:" >&2
-    echo "  export PEDROGPT_BASE_URL=http://your-model-server:8000/v1" >&2
-    exit 2
-fi
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
