@@ -11,7 +11,7 @@ from core.tools import rss as rss_tool
 from core.tools import social_tools
 from core.tools.discord import send_discord_message
 from core.tools import linkedin, bluesky, substack
-from core.middleware_config import build_middleware, log_audit_summary
+from core.kei.policy import JobPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -189,10 +189,10 @@ EXAMPLES:
 Write like you're DMing a group chat of friends who are also into this stuff."""
 
 
-def fetch_voice_from_rss(limit: int = 5) -> str:
+def fetch_voice_from_rss(policy: JobPolicy, limit: int = 5) -> str:
     """Fetch recent Substack posts to understand your writing style."""
     feed_url = os.environ.get("SUBSTACK_RSS_FEED", "https://soypetetech.substack.com/feed")
-    items = rss_tool.fetch_rss_feed(feed_url, limit=limit)
+    items = policy.call("fetch_rss_feed", rss_tool.fetch_rss_feed, url=feed_url, limit=limit, denied=[])
     
     if not items:
         return "Casual, technical, direct. Uses short sentences. No fluff."
@@ -202,6 +202,8 @@ def fetch_voice_from_rss(limit: int = 5) -> str:
         for item in items[:limit]
     ])
     
+    if not policy.allowed("llm.voice", {"posts": posts_text}):
+        return "Casual, technical, direct."
     llm = get_llm()
     response = llm.invoke([
         SystemMessage(content=VOICE_ANALYSIS_PROMPT.format(posts=posts_text)),
@@ -214,10 +216,12 @@ def fetch_voice_from_rss(limit: int = 5) -> str:
         return "Casual, technical, direct."
 
 
-def analyze_relevance(item: dict, recent_posts: list[str]) -> dict:
+def analyze_relevance(policy: JobPolicy, item: dict, recent_posts: list[str]) -> dict:
     """Use LLM to evaluate if content is relevant to post about."""
     recent_text = "\n".join([f"- {p[:100]}..." for p in recent_posts[:5]]) or "No recent posts"
     
+    if not policy.allowed("llm.relevance", {"url": item.get("url"), "title": item.get("title"), "recent_posts": recent_text}):
+        return {}
     response = get_llm().invoke([
         SystemMessage(content=RELEVANCE_PROMPT.format(
             title=item.get("title", ""),
@@ -238,7 +242,7 @@ def analyze_relevance(item: dict, recent_posts: list[str]) -> dict:
         return {"relevant": False, "reason": "parse error", "confidence": 0.0, "suggested_text": None}
 
 
-def rewrite_for_platform(item: dict, voice: str, platform: str, max_chars: int = 280) -> str:
+def rewrite_for_platform(policy: JobPolicy, item: dict, voice: str, platform: str, max_chars: int = 280) -> str:
     """Rewrite content for a specific platform in the user's voice."""
     platform_limits = {
         "bluesky": 280,
@@ -267,6 +271,8 @@ def rewrite_for_platform(item: dict, voice: str, platform: str, max_chars: int =
 
     system_prompt = platform_system_prompts.get(platform, REWRITE_PROMPT)
 
+    if not policy.allowed("llm.rewrite", {"platform": platform, "url": item.get("url"), "title": item.get("title"), "voice": voice}):
+        return ""
     response = get_llm(max_tokens=max_tokens).invoke([
         SystemMessage(content=system_prompt),
         SystemMessage(content=REWRITE_PROMPT.format(
@@ -282,7 +288,7 @@ def rewrite_for_platform(item: dict, voice: str, platform: str, max_chars: int =
     return response.content.strip()
 
 
-def fetch_rss_feeds(feeds: list[dict]) -> list[dict]:
+def fetch_rss_feeds(policy: JobPolicy, feeds: list[dict]) -> list[dict]:
     """Fetch new content from RSS feeds."""
     new_items = []
     
@@ -292,22 +298,22 @@ def fetch_rss_feeds(feeds: list[dict]) -> list[dict]:
         
         if feed_type == "youtube":
             channel_id = feed.get("channel_id", "")
-            items = rss_tool.fetch_youtube_channel(channel_id)
+            items = policy.call("fetch_youtube_channel", rss_tool.fetch_youtube_channel, channel_id=channel_id, denied=[])
         elif feed_type == "substack":
             # Use URL if it's a full URL, otherwise treat name as publication name
             if url and ("substack.com" in url or url.startswith("http")):
-                items = rss_tool.fetch_rss_feed(url)
+                items = policy.call("fetch_rss_feed", rss_tool.fetch_rss_feed, url=url, denied=[])
             else:
-                items = rss_tool.fetch_substack_feed(feed.get("name", ""))
+                items = policy.call("fetch_substack_feed", rss_tool.fetch_substack_feed, publication_url=feed.get("name", ""), denied=[])
         elif feed_type == "github" or "github" in feed.get("name", "").lower():
             # Use GitHub API for better details
             import re
             # Handle both github.com/username and github.com/username.atom
             match = re.search(r"github\.com/([^/.]+)", url)
             username = match.group(1) if match else "Soypete"
-            items = rss_tool.fetch_github_user_events(username)
+            items = policy.call("fetch_github_user_events", rss_tool.fetch_github_user_events, username=username, denied=[])
         else:
-            items = rss_tool.fetch_rss_feed(url)
+            items = policy.call("fetch_rss_feed", rss_tool.fetch_rss_feed, url=url, denied=[])
         
         for item in items:
             title = item.get("title", "").lower()
@@ -318,8 +324,8 @@ def fetch_rss_feeds(feeds: list[dict]) -> list[dict]:
                 if not any(kw in title for kw in ["pull request", "issue", "released", "opened", "merged"]):
                     continue
             
-            if not social_tools.check_url_posted(url):
-                social_tools.add_content_item(
+            if not policy.call("check_url_posted", social_tools.check_url_posted, url=url, denied=True):
+                policy.call("add_content_item", social_tools.add_content_item,
                     url=url,
                     title=item.get("title"),
                     description=item.get("description"),
@@ -334,7 +340,7 @@ def fetch_rss_feeds(feeds: list[dict]) -> list[dict]:
     return new_items
 
 
-def post_to_discord(item: dict, text: str, dry_run: bool = False) -> dict:
+def post_to_discord(policy: JobPolicy, item: dict, text: str, dry_run: bool = False) -> dict:
     """Post content to Discord #social-posts channel."""
     discord_text = f"{text}\n\n{item.get('url', '')}"
 
@@ -344,11 +350,12 @@ def post_to_discord(item: dict, text: str, dry_run: bool = False) -> dict:
         print("--- END DRY RUN ---")
         return {"posted": True, "dry_run": True}
 
-    result = send_discord_message(discord_text, channel="social-posts")
+    result = policy.call("send_discord_message", send_discord_message,
+                         body=discord_text, channel="social-posts", denied=False)
     return {"posted": result, "platform": "discord"}
 
 
-def post_to_linkedin_agent(item: dict, text: str, dry_run: bool = False) -> dict:
+def post_to_linkedin_agent(policy: JobPolicy, item: dict, text: str, dry_run: bool = False) -> dict:
     """Post content to LinkedIn with URL as a comment (better reach)."""
     url = item.get("url", "")
     title = item.get("title", "")
@@ -360,7 +367,8 @@ def post_to_linkedin_agent(item: dict, text: str, dry_run: bool = False) -> dict
         print("--- END DRY RUN ---")
         return {"posted": True, "dry_run": True}
 
-    result = linkedin.post_to_linkedin(text, url=url, title=title, comment_with_url=True)
+    result = policy.call("post_to_linkedin", linkedin.post_to_linkedin,
+                         text=text, url=url, title=title, comment_with_url=True)
     if result:
         logger.info("Posted to LinkedIn: %s", result.get("post_url"))
         return {"posted": True, "platform": "linkedin", "post_url": result.get("post_url")}
@@ -369,7 +377,7 @@ def post_to_linkedin_agent(item: dict, text: str, dry_run: bool = False) -> dict
         return {"posted": False, "platform": "linkedin"}
 
 
-def post_to_bluesky_agent(item: dict, text: str, dry_run: bool = False) -> dict:
+def post_to_bluesky_agent(policy: JobPolicy, item: dict, text: str, dry_run: bool = False) -> dict:
     """Post content to Bluesky."""
     url = item.get("url", "")
 
@@ -379,7 +387,8 @@ def post_to_bluesky_agent(item: dict, text: str, dry_run: bool = False) -> dict:
         print("--- END DRY RUN ---")
         return {"posted": True, "dry_run": True}
 
-    result = bluesky.post_to_bluesky(text, url=url if url else None)
+    result = policy.call("post_to_bluesky", bluesky.post_to_bluesky,
+                         text=text, url=url or None)
     if result:
         logger.info("Posted to Bluesky: %s", result.get("post_url"))
         return {"posted": True, "platform": "bluesky", "post_url": result.get("post_url")}
@@ -391,25 +400,24 @@ def post_to_bluesky_agent(item: dict, text: str, dry_run: bool = False) -> dict:
 def run_social_poster(dry_run: bool = False) -> None:
     """Main entry point for the social poster agent."""
     logger.info("SocialPoster run starting at %s (dry_run=%s)", datetime.now(timezone.utc).isoformat(), dry_run)
-    _, auditor = build_middleware()
+    policy = JobPolicy("social-poster")
     
-    voice = fetch_voice_from_rss()
+    voice = fetch_voice_from_rss(policy)
     logger.info("Loaded voice: %s", voice[:100])
     
-    feeds = social_tools.load_active_feeds()
+    feeds = policy.call("load_active_feeds", social_tools.load_active_feeds, denied=[])
     logger.info("Loaded %d active feeds", len(feeds))
     
-    fetch_rss_feeds(feeds)
+    fetch_rss_feeds(policy, feeds)
     
-    items = social_tools.get_unposted_items(limit=30)
+    items = policy.call("get_unposted_items", social_tools.get_unposted_items, limit=30, denied=[])
     if not items:
         logger.info("No unposted content items - exiting")
-        log_audit_summary(auditor)
         return
     
     logger.info("Found %d unposted items to evaluate", len(items))
     
-    recent_posts = social_tools.get_recent_posted_text(limit=5)
+    recent_posts = policy.call("get_recent_posted_text", social_tools.get_recent_posted_text, limit=5, denied=[])
     
     ranked_items = []
     for item in items:
@@ -425,10 +433,10 @@ def run_social_poster(dry_run: bool = False) -> None:
                 logger.debug("Skipping boring GitHub early: %s", title[:40])
                 continue
         
-        relevance = analyze_relevance(item, recent_posts)
+        relevance = analyze_relevance(policy, item, recent_posts)
         
         if relevance.get("relevant") or relevance.get("confidence", 0) > 0.5:
-            social_tools.store_relevance_score(
+            policy.call("store_relevance_score", social_tools.store_relevance_score,
                 content_item_id=str(item["id"]),
                 relevance_score=1.0 if relevance.get("relevant") else relevance.get("confidence", 0),
                 confidence=relevance.get("confidence", 0),
@@ -492,12 +500,15 @@ def run_social_poster(dry_run: bool = False) -> None:
 
     platforms = ["discord", "linkedin", "bluesky", "substack"]
 
+    posted_count = 0
     for item in top_items:
         suggested = item.get("relevance", {}).get("suggested_text")
 
         platform_texts = {}
         for platform in platforms:
-            text = suggested or rewrite_for_platform(item, voice, platform)
+            text = suggested or rewrite_for_platform(policy, item, voice, platform)
+            if not text:
+                continue
             platform_texts[platform] = text
             logger.info("Generated draft for %s: %s", platform, item.get("title", "")[:50])
 
@@ -525,11 +536,11 @@ def run_social_poster(dry_run: bool = False) -> None:
             for platform, text in platform_texts.items():
                 if platform == "discord":
                     discord_text = f"📱 Posted to {platform}:\n{text}\n\n{item.get('url', '')}"
-                    result = post_to_discord(item, discord_text, dry_run=False)
+                    result = post_to_discord(policy, item, discord_text, dry_run=False)
                 elif platform == "linkedin":
-                    result = post_to_linkedin_agent(item, text, dry_run=False)
+                    result = post_to_linkedin_agent(policy, item, text, dry_run=False)
                 elif platform == "bluesky":
-                    result = post_to_bluesky_agent(item, text, dry_run=False)
+                    result = post_to_bluesky_agent(policy, item, text, dry_run=False)
                 else:
                     result = {"posted": False}
 
@@ -537,10 +548,12 @@ def run_social_poster(dry_run: bool = False) -> None:
                     posted_any = True
                     logger.info("Posted to %s: %s", platform, item.get("title", "")[:40])
 
-            social_tools.mark_item_posted(str(item["id"]))
+            if posted_any:
+                posted_count += 1
+                policy.call("mark_item_posted", social_tools.mark_item_posted,
+                            content_item_id=str(item["id"]))
 
-    if not dry_run and top_items:
-        send_discord_message(f"Social poster complete: posted {len(top_items)} items to Discord, LinkedIn, Bluesky")
-
-    log_audit_summary(auditor)
+    if posted_count:
+        policy.call("send_discord_message", send_discord_message,
+                    body=f"Social poster complete: published {posted_count} items")
     logger.info("SocialPoster run complete")

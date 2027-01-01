@@ -19,12 +19,18 @@ spec:
           labels:
             {{- include "reddit-watcher.selectorLabels" . | nindent 12 }}
             app: cfp
-          {{- if .Values.vault.enabled }}
+          {{- if or .Values.vault.enabled .Values.kei.enabled }}
           annotations:
-            {{- include "reddit-watcher.vaultAnnotations" . | nindent 12 }}
+            {{- include "reddit-watcher.vaultAnnotations" (dict "root" . "job" "cfp") | nindent 12 }}
           {{- end }}
         spec:
-          restartPolicy: OnFailure
+          {{- if .Values.kei.enabled }}
+          serviceAccountName: pedro-bots-cfp
+          volumes:
+            - {name: kei-state, emptyDir: {}}
+            - {name: kei-socket, emptyDir: {medium: Memory}}
+          {{- end }}
+          restartPolicy: {{ ternary "Never" "OnFailure" .Values.kei.enabled }}
           {{- with .Values.nodeSelector }}
           nodeSelector:
             {{- toYaml . | nindent 12 }}

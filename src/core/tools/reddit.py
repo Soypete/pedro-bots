@@ -74,10 +74,12 @@ def search_reddit_posts(
     try:
         sub = reddit.subreddit(subreddit_name)
         posts = []
+        submissions = {}
         for post in sub.new(limit=_FETCH_SAFETY_CAP):
             if post.created_utc < cutoff:
                 break  # sub.new() is sorted newest-first; stop once outside window
             if post.score >= min_upvotes:
+                submissions[post.id] = post
                 posts.append(
                     {
                         "post_id": post.id,
@@ -97,10 +99,10 @@ def search_reddit_posts(
                 break
 
         # Sort by score descending, fetch comments only for top-N posts
-        posts.sort(key=lambda p: p["score"], reverse=True)
-        for post in posts[:_MAX_POSTS_WITH_COMMENTS]:
+        ranked = sorted(posts, key=lambda p: p["score"], reverse=True)
+        for post in ranked[:_MAX_POSTS_WITH_COMMENTS]:
             comments = _get_top_comments(
-                reddit.submission(id=post["post_id"]), _MAX_COMMENTS
+                submissions[post["post_id"]], _MAX_COMMENTS
             )
             if comments:
                 post["text"] = (
