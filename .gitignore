@@ -34,3 +34,6 @@ alembic.ini
 
 # Research pipeline state (DuckDB + CSV exports)
 data/research/
+
+# Local eval reports and transcripts
+eval-out/

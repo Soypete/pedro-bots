@@ -3,6 +3,7 @@ name: Validate eval suites
 on:
   pull_request:
     paths:
+      - ".github/workflows/eval-suites-valid.yml"
       - "evals/**"
       - "tests/evals/**"
 
@@ -11,16 +12,13 @@ permissions:
 
 jobs:
   validate:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: prefix-dev/setup-pixi@v0.9.2
         with:
-          python-version: "3.11"
-      - name: Install dependencies
-        run: |
-          pip install pytest
-      - name: Validate eval suites
-        run: |
-          pytest -q tests/evals
+          locked: true
+      - name: Validate eval suites offline
+        env:
+          PYTHONPATH: src
+        run: pixi run python -m pytest -q tests/evals
