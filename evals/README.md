@@ -66,7 +66,11 @@ The script:
 
 ### Kubernetes Job
 
-For running evals on the cluster without setting up a local environment:
+The model server holds one model at a time. Running evals with a different
+model can unload the model that live jobs use.
+
+Before rerunning, delete the finished Job with the same name or give the new
+Job a different `metadata.name`.
 
 1. Create a ConfigMap with your model endpoint:
 
