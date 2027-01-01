@@ -71,7 +71,7 @@ For running evals on the cluster without setting up a local environment:
 1. Create a ConfigMap with your model endpoint:
 
 ```bash
-kubectl create configmap pedro-bots-evals-config \
+kubectl -n "${NAMESPACE:?Set a dedicated eval namespace}" create configmap pedro-bots-evals-config \
   --from-literal=PEDROGPT_BASE_URL=http://your-model-server:8000/v1
 ```
 
@@ -82,11 +82,11 @@ kubectl create configmap pedro-bots-evals-config \
 3. Apply the Job:
 
 ```bash
-kubectl apply -f evals/k8s/job.yaml
+kubectl -n "${NAMESPACE:?Set a dedicated eval namespace}" apply -f evals/k8s/job.yaml
 ```
 
 The Job:
-- Clones the public repo at the given ref
+- Runs as UID 1000, installs uv under /workspace and downloads the public archive at GIT_REF
 - Runs `evals/run-evals.sh` with the specified profile
 - Has `backoffLimit: 0` (no retries)
 - Does not mount a Kubernetes API token
